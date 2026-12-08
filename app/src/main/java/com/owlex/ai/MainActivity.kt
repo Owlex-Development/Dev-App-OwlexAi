@@ -64,7 +64,7 @@ class MainActivity : ComponentActivity() {
             }
 
             OwlexTheme(dark) {
-                // A small back stack: Log can be opened from Main or from Design System.
+                // A small back stack: Log opens from Main, Settings or Design System.
                 var stack by rememberSaveable { mutableStateOf(listOf(Screen.Main)) }
                 val updateState by UpdateManager.state.collectAsState()
 
@@ -86,7 +86,6 @@ class MainActivity : ComponentActivity() {
                             updateState = updateState,
                             onInstallUpdate = ::installUpdate,
                             onOpenSettings = { open(Screen.Settings) },
-                            onOpenDesignSystem = { open(Screen.DesignSystem) },
                             onOpenLog = { open(Screen.Log) },
                             onCheckUpdates = { UpdateManager.checkAndDownload() },
                             onOpenApp = { id ->
@@ -111,6 +110,8 @@ class MainActivity : ComponentActivity() {
                             updateState = updateState,
                             onCheckUpdates = { UpdateManager.checkAndDownload() },
                             onInstallUpdate = ::installUpdate,
+                            onOpenLog = { open(Screen.Log) },
+                            onOpenDesignSystem = { open(Screen.DesignSystem) },
                             onBack = ::back
                         )
                         Screen.DesignSystem -> DesignSystemScreen(

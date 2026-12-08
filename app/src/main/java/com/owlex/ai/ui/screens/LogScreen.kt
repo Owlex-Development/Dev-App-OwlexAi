@@ -5,7 +5,10 @@ import android.content.ClipboardManager
 import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -20,6 +23,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -28,6 +32,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import com.owlex.ai.AppLog
 import com.owlex.ai.LogUploader
+import com.owlex.ai.ui.components.Chip
 import com.owlex.ai.ui.components.ScreenTopBar
 import com.owlex.ai.ui.components.edgeFade
 import com.owlex.ai.ui.theme.Iconsax
@@ -38,6 +43,8 @@ import com.owlex.ai.ui.theme.OwlexSpace
 import com.owlex.ai.ui.theme.OwlexType
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.text.SimpleDateFormat
+import java.util.Locale
 
 private const val TAG = "LogScreen"
 
@@ -46,22 +53,29 @@ private const val SHOWN_CHARS = 200_000
 private const val FALLBACK_CHARS = 400_000
 
 /**
- * Shows this session's log (each launch starts a fresh one) and copies all of it with the
- * icon at the top. The log is also kept on GitHub by [LogUploader].
+ * Shows the log of one of the last launches (this one first; the chips pick another) and
+ * copies all of it with the icon at the top. The logs are also kept on GitHub by
+ * [LogUploader].
  */
 @Composable
 fun LogScreen(onBack: () -> Unit) {
     val context = LocalContext.current
     val scroll = rememberScrollState()
     val uploadStatus by LogUploader.status.collectAsState()
+    val sessions = remember { AppLog.sessions() }
+    var selected by remember { mutableIntStateOf(0) }
     var fullReport by remember { mutableStateOf("") }
     var loading by remember { mutableStateOf(true) }
 
-    LaunchedEffect(Unit) {
-        fullReport = withContext(Dispatchers.IO) { AppLog.buildReport(context) }
+    LaunchedEffect(Unit) { LogUploader.uploadNow() }
+    LaunchedEffect(selected) {
+        loading = true
+        val session = sessions.getOrNull(selected)
+        fullReport = withContext(Dispatchers.IO) {
+            if (session == null) AppLog.buildReport(context) else AppLog.report(context, session)
+        }
         loading = false
         scroll.scrollTo(scroll.maxValue)
-        LogUploader.uploadNow()
     }
     // Keep the newest lines in view once the text has been laid out.
     LaunchedEffect(scroll.maxValue) { if (!loading) scroll.scrollTo(scroll.maxValue) }
@@ -104,6 +118,22 @@ fun LogScreen(onBack: () -> Unit) {
             style = OwlexType.Hint,
             color = OwlexColors.TextTertiary
         )
+
+        if (sessions.size > 1) {
+            val time = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .horizontalScroll(rememberScrollState())
+                    .padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs),
+                horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
+            ) {
+                sessions.forEachIndexed { index, session ->
+                    val label = if (index == 0) "This launch" else session.started?.let(time::format) ?: session.name
+                    Chip(label, onClick = { selected = index }, selected = index == selected)
+                }
+            }
+        }
 
         Box(
             Modifier

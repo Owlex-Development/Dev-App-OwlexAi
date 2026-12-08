@@ -63,7 +63,7 @@ import com.owlex.ai.ui.theme.OwlexType
 import com.owlex.ai.ui.theme.softShadow
 import com.owlex.ai.update.UpdateManager
 
-/** Hidden page, opened from the chat menu: every token and component, live. */
+/** Opened from Settings (Developer): every token and component, live. */
 @Composable
 fun DesignSystemScreen(
     versionName: String,

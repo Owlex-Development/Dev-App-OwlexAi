@@ -81,7 +81,6 @@ fun MainScreen(
     updateState: UpdateManager.State,
     onInstallUpdate: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenDesignSystem: () -> Unit,
     onOpenLog: () -> Unit,
     onCheckUpdates: () -> Unit,
     onOpenApp: (String) -> Unit,
@@ -166,7 +165,6 @@ fun MainScreen(
             rightIcon = rightIcon,
             onRight = rightAction,
             onOpenSettings = onOpenSettings,
-            onOpenDesignSystem = onOpenDesignSystem,
             onOpenLog = onOpenLog,
             onCheckUpdates = onCheckUpdates
         )
@@ -238,7 +236,6 @@ private fun TopBar(
     rightIcon: ImageVector,
     onRight: () -> Unit,
     onOpenSettings: () -> Unit,
-    onOpenDesignSystem: () -> Unit,
     onOpenLog: () -> Unit,
     onCheckUpdates: () -> Unit
 ) {
@@ -256,7 +253,6 @@ private fun TopBar(
                 shape = RoundedCornerShape(18.dp)
             ) {
                 MenuRow("Settings", Iconsax.Setting) { menuOpen = false; onOpenSettings() }
-                MenuRow("Design System", Iconsax.ColorSwatch) { menuOpen = false; onOpenDesignSystem() }
                 MenuRow("Log", Iconsax.Document) { menuOpen = false; onOpenLog() }
                 MenuRow("Check for updates", Iconsax.Import) { menuOpen = false; onCheckUpdates() }
             }

@@ -13,11 +13,14 @@ import java.util.concurrent.Executors
  * The app's own log: everything is still sent to logcat, and also kept in a file so it
  * survives a restart or a crash and can be read and copied from the Log screen.
  *
- * The file is capped; when it grows past [MAX_BYTES] only the newest part is kept.
+ * Each launch writes its own file in [DIR_NAME], named by its start time, and only the
+ * last [KEEP_SESSIONS] launches are kept. Each file is capped; when it grows past
+ * [MAX_BYTES] only the newest part is kept.
  */
 object AppLog {
-    private const val FILE_NAME = "app.log"
-    const val CRASH_FILE = "last-crash.log"
+    private const val DIR_NAME = "logs"
+    private const val LEGACY_FILE = "app.log"
+    const val KEEP_SESSIONS = 5
     private const val MAX_BYTES = 300 * 1024L
     private const val KEEP_BYTES = 150 * 1024L
     private const val LOGCAT_LINES = 1500
@@ -27,6 +30,7 @@ object AppLog {
 
     @Volatile
     private var file: File? = null
+    private var dir: File? = null
 
     private val timestamp = object : ThreadLocal<SimpleDateFormat>() {
         override fun initialValue() = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
@@ -37,19 +41,32 @@ object AppLog {
     var revision = 0L
         private set
 
+    /** One launch's log file. [name] sorts by time, oldest first. */
+    data class Session(val file: File) {
+        val name: String get() = file.name
+        /** When the launch started, from the file name. */
+        val started: Date? get() = runCatching { fileTime().parse(file.nameWithoutExtension) }.getOrNull()
+    }
+
+    private fun fileTime() = SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US)
+
     /**
-     * Starts a fresh log and records uncaught exceptions. Call once, from Application.
-     *
-     * Every launch starts from an empty log, so logs never pile up. If the last session
-     * ended in a crash, its log is kept once in [CRASH_FILE] so it can still be uploaded.
+     * Starts this launch's log, drops launches older than the last [KEEP_SESSIONS], and
+     * records uncaught exceptions. Call once, from Application.
      */
     fun init(context: Context) {
-        val dir = context.applicationContext.filesDir
-        val target = File(dir, FILE_NAME)
-        val lastSession = runCatching { target.readText() }.getOrDefault("")
-        if (lastSession.contains(" E/CRASH: ")) runCatching { File(dir, CRASH_FILE).writeText(lastSession) }
+        val base = context.applicationContext.filesDir
+        File(base, LEGACY_FILE).delete()
+        File(base, "last-crash.log").delete()
+        val logs = File(base, DIR_NAME).apply { mkdirs() }
+        dir = logs
+        var target = File(logs, fileTime().format(Date()) + ".log")
+        // Two launches in the same second: keep both.
+        var n = 1
+        while (target.exists()) target = File(logs, fileTime().format(Date()) + "-${n++}.log")
         runCatching { target.writeText("") }
         file = target
+        sessions().drop(KEEP_SESSIONS).forEach { it.file.delete() }
         i("App", "---- start: ${context.packageName} ${versionName(context)} ----")
 
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -59,6 +76,15 @@ object AppLog {
             previous?.uncaughtException(thread, error)
         }
     }
+
+    /** The kept launches, newest (this one) first. */
+    fun sessions(): List<Session> =
+        dir?.listFiles { f -> f.isFile && f.name.endsWith(".log") }.orEmpty()
+            .sortedByDescending { it.name }
+            .map(::Session)
+
+    /** This launch's log. */
+    fun current(): Session? = file?.let(::Session)
 
     fun v(tag: String, msg: String) { Log.v(tag, msg); record("V", tag, msg, null) }
     fun d(tag: String, msg: String) { Log.d(tag, msg); record("D", tag, msg, null) }
@@ -100,13 +126,26 @@ object AppLog {
         }
     }
 
-    /** The app's own log, oldest first. */
+    /** The app's own log of this launch, oldest first. */
     fun readOwn(): String {
         // Wait for lines queued so far, so what was just logged is in what is read.
         runCatching { writer.submit { }.get() }
         val target = file ?: return ""
         return synchronized(lock) { runCatching { target.readText() }.getOrDefault("") }
     }
+
+    /**
+     * The log of [session]: for this launch the full report (with the system log), for an
+     * earlier one the app's own log of that launch with the device summary.
+     */
+    fun report(context: Context, session: Session): String =
+        if (session.file == file) buildReport(context)
+        else buildString {
+            append("=== OwlexAi log (earlier launch) ===\n")
+            append(summary(context))
+            append("\n=== App log ===\n")
+            append(runCatching { session.file.readText() }.getOrDefault("").ifBlank { "(empty)\n" })
+        }
 
     /**
      * Everything in one text: a summary of the device and the app's state, the app's own log,

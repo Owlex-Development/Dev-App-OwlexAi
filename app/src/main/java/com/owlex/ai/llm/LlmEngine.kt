@@ -23,7 +23,6 @@ import java.util.concurrent.Executors
  */
 object LlmEngine {
     private const val TAG = "LlmEngine"
-    private const val CONTEXT_SIZE = 4096
 
     sealed interface Status {
         object Idle : Status
@@ -52,6 +51,7 @@ object LlmEngine {
     private var nativeReady = false
     private var handle = 0L
     private var loadedId: String? = null
+    private var loadedContext = 0
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -91,7 +91,8 @@ object LlmEngine {
 
     /** Loads [model] unless it is the one already loaded. Throws when it cannot. */
     suspend fun ensureLoaded(model: OfflineModel) = withContext(thread) {
-        if (loadedId == model.id && handle != 0L) return@withContext
+        val contextSize = Settings.contextSize(app)
+        if (loadedId == model.id && handle != 0L && loadedContext == contextSize) return@withContext
         ensureNative()
         if (handle != 0L) {
             LlamaNative.free(handle)
@@ -100,14 +101,15 @@ object LlmEngine {
         }
         _status.value = Status.Loading(model)
         val file = ModelDownloader.fileOf(model)
-        AppLog.i(TAG, "Loading ${model.id} with $threads threads")
+        AppLog.i(TAG, "Loading ${model.id} with $threads threads, context $contextSize")
         val started = System.currentTimeMillis()
-        handle = LlamaNative.load(file.absolutePath, CONTEXT_SIZE, threads)
+        handle = LlamaNative.load(file.absolutePath, contextSize, threads)
         if (handle == 0L) {
             _status.value = Status.Failed("Could not load ${model.name}")
             error("Could not load ${model.name}")
         }
         loadedId = model.id
+        loadedContext = contextSize
         AppLog.i(TAG, "Loaded ${model.id} in ${System.currentTimeMillis() - started} ms, context ${LlamaNative.contextSize(handle)}")
         _status.value = Status.Ready(model)
     }
@@ -152,12 +154,14 @@ object LlmEngine {
      */
     suspend fun generate(
         turns: List<Turn>,
-        maxTokens: Int = 1536,
-        temperature: Float = 0.7f,
+        maxTokens: Int = Settings.maxReplyTokens(app),
+        temperature: Float = Settings.temperature(app),
         onText: (String) -> Unit
     ): ReplyStats = withContext(thread) {
         check(handle != 0L) { "No model loaded" }
         val job = coroutineContext[Job]
+        // A reply never takes more than half the context, so the chat itself still fits.
+        val replyTokens = minOf(maxTokens, LlamaNative.contextSize(handle) / 2)
         var window = turns
         while (true) {
             val bytes = ByteArrayOutputStream()
@@ -168,7 +172,7 @@ object LlmEngine {
                 handle,
                 window.map { it.role }.toTypedArray(),
                 window.map { it.text }.toTypedArray(),
-                maxTokens,
+                replyTokens,
                 temperature
             ) { piece ->
                 if (pieces == 0) firstPieceAt = System.currentTimeMillis()

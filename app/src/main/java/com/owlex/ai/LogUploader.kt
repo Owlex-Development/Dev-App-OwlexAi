@@ -13,8 +13,8 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import org.json.JSONArray
 import org.json.JSONObject
-import java.io.File
 import java.net.HttpURLConnection
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -23,12 +23,14 @@ import java.util.Locale
 import java.util.UUID
 
 /**
- * Keeps a copy of the log in a GitHub repository: one file per device, overwritten with
- * the current session's log (every launch starts a fresh one, see [AppLog.init]).
+ * Keeps a copy of the logs in a GitHub repository: one folder per device, holding one file
+ * per launch, for the last [AppLog.KEEP_SESSIONS] launches (older files are deleted).
  *
  * It uploads a minute after something new was logged and when the app goes to the
- * background. The token comes from the build ([BuildConfig.LOG_TOKEN], set from the
- * LOG_UPLOAD_TOKEN repository secret); without it, uploading is off.
+ * background. At start it also uploads the previous launch once more, so a crash at its
+ * end is not lost. The token comes from the build ([BuildConfig.LOG_TOKEN], set from the
+ * LOG_UPLOAD_TOKEN repository secret); without it, or when turned off in Settings,
+ * uploading is off.
  *
  * The token ends up inside the APK, so it must only be able to write to the logs
  * repository, never to the app's own.
@@ -44,37 +46,61 @@ object LogUploader {
     val status: StateFlow<String> = _status.asStateFlow()
 
     private lateinit var app: Context
-    private lateinit var path: String
+    private lateinit var folder: String
     private var uploadedRevision = -1L
+    private var started = false
 
-    val enabled: Boolean get() = BuildConfig.LOG_TOKEN.isNotEmpty()
+    val hasToken: Boolean get() = BuildConfig.LOG_TOKEN.isNotEmpty()
+
+    /** Uploading needs a token in the build and the Settings switch on. */
+    val enabled: Boolean get() = hasToken && Settings.logUpload(app)
 
     fun init(context: Context) {
         app = context.applicationContext
-        path = "logs/${deviceName()}-${deviceId()}.log"
-        if (!enabled) {
+        folder = "logs/${deviceName()}-${deviceId()}"
+        refresh()
+    }
+
+    /** Starts or stops uploading after the Settings switch changed. */
+    fun refresh() {
+        if (!hasToken) {
             _status.value = "Upload to GitHub is off: this build has no log token"
             return
         }
+        if (!Settings.logUpload(app)) {
+            _status.value = "Upload to GitHub is off in Settings"
+            return
+        }
+        _status.value = "Not uploaded yet"
+        if (started) {
+            uploadNow()
+            return
+        }
+        started = true
         scope.launch {
-            // A crash from the last session: upload it once, next to the live log.
-            val crash = File(app.filesDir, AppLog.CRASH_FILE)
-            if (crash.exists()) {
-                if (put(path.removeSuffix(".log") + "-last-crash.log", crash.readText())) crash.delete()
+            lock.withLock {
+                // The previous launch, as it ended (a crash may have been written after its
+                // last upload), then remove what is beyond the kept launches.
+                AppLog.sessions().getOrNull(1)?.let { put(pathOf(it), AppLog.report(app, it)) }
+                runCatching { prune() }.onFailure { android.util.Log.w(TAG, "Could not remove old logs", it) }
             }
             while (true) {
                 delay(INTERVAL_MS)
-                if (AppLog.revision != uploadedRevision) uploadNow()
+                if (enabled && AppLog.revision != uploadedRevision) uploadNow()
             }
         }
     }
 
-    /** Uploads the current log now (in the background). */
+    private fun pathOf(session: AppLog.Session) = "$folder/${session.name}"
+
+    /** Uploads this launch's log now (in the background). */
     fun uploadNow() {
         if (!enabled) return
+        val session = AppLog.current() ?: return
         scope.launch {
             lock.withLock {
                 val revision = AppLog.revision
+                val path = pathOf(session)
                 if (put(path, AppLog.buildReport(app))) {
                     uploadedRevision = revision
                     val time = SimpleDateFormat("HH:mm:ss", Locale.US).format(Date())
@@ -84,9 +110,43 @@ object LogUploader {
         }
     }
 
+    /**
+     * Deletes this device's files that are not one of the kept launches, and the single
+     * file per device that older versions wrote.
+     */
+    private fun prune() {
+        val keep = AppLog.sessions().map { it.name }.toSet()
+        val listing = open(api(folder), "GET")
+        if (listing.responseCode == 200) {
+            val files = JSONArray(listing.inputStream.bufferedReader().use { it.readText() })
+            for (i in 0 until files.length()) {
+                val entry = files.getJSONObject(i)
+                val name = entry.getString("name")
+                if (name !in keep) delete("$folder/$name", entry.getString("sha"))
+            }
+        }
+        listOf("$folder.log", "$folder-last-crash.log").forEach { legacy ->
+            currentSha(api(legacy))?.let { delete(legacy, it) }
+        }
+    }
+
+    private fun api(path: String) = "https://api.github.com/repos/$REPO/contents/$path"
+
+    private fun delete(path: String, sha: String) {
+        runCatching {
+            val body = JSONObject().put("message", "Remove old log").put("sha", sha)
+            val connection = open(api(path), "DELETE").apply {
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write(body.toString().toByteArray()) }
+            }
+            android.util.Log.i(TAG, "Deleted $path: HTTP ${connection.responseCode}")
+        }.onFailure { android.util.Log.w(TAG, "Could not delete $path", it) }
+    }
+
     /** Creates or overwrites [filePath] in [REPO] through the GitHub contents API. */
     private fun put(filePath: String, text: String): Boolean = try {
-        val api = "https://api.github.com/repos/$REPO/contents/$filePath"
+        val api = api(filePath)
         val body = JSONObject()
             .put("message", "Log from ${Build.MANUFACTURER} ${Build.MODEL}")
             .put("content", Base64.encodeToString(text.toByteArray(), Base64.NO_WRAP))
