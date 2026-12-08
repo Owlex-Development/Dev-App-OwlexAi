@@ -174,14 +174,13 @@ fun CodeBlock(language: String, code: String) {
                 }
             }
             Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
-            Box(Modifier.horizontalScroll(rememberScrollState())) {
-                Text(
-                    highlighted,
-                    Modifier.padding(OwlexSpace.md),
-                    style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp),
-                    softWrap = false
-                )
-            }
+            // Long lines wrap inside the box: the whole line is visible without scrolling sideways.
+            Text(
+                highlighted,
+                Modifier.fillMaxWidth().padding(OwlexSpace.md),
+                style = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 13.sp, lineHeight = 19.sp),
+                softWrap = true
+            )
         }
     }
 }

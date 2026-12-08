@@ -463,7 +463,6 @@ fun Composer(
     placeholder: String = "How can I help you today?",
     busy: Boolean = false,
     onStop: () -> Unit = {},
-    onManageModels: (() -> Unit)? = null,
     onAttach: () -> Unit = {},
     onMic: () -> Unit = {},
     onVoice: () -> Unit = {}
@@ -525,13 +524,6 @@ fun Composer(
                                 )
                             },
                             onClick = { modelMenu = false; onModelChange(option) }
-                        )
-                    }
-                    if (onManageModels != null) {
-                        DropdownMenuItem(
-                            text = { Text("Manage models…", style = OwlexType.Body, color = OwlexColors.TextSecondary) },
-                            leadingIcon = { Icon(Iconsax.Cpu, null, Modifier.size(18.dp), tint = OwlexColors.TextSecondary) },
-                            onClick = { modelMenu = false; onManageModels() }
                         )
                     }
                 }

@@ -123,7 +123,6 @@ fun ConversationPage(
             placeholder = placeholder,
             busy = chat.busy,
             onStop = chat::stop,
-            onManageModels = onManageModels,
             modifier = Modifier.padding(start = OwlexSpace.md, end = OwlexSpace.md, top = OwlexSpace.xs)
         )
     }

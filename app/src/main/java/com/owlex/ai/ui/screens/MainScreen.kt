@@ -9,6 +9,14 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.width
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.ui.graphics.RectangleShape
+import com.owlex.ai.ui.theme.OwlexSize
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -27,9 +35,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.pager.HorizontalPager
 import androidx.compose.foundation.pager.rememberPagerState
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -143,6 +148,26 @@ fun MainScreen(
     // Leaving a chat closes the keyboard.
     LaunchedEffect(page) { focus.clearFocus() }
 
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+    fun fromDrawer(action: () -> Unit) {
+        scope.launch { drawer.close() }
+        action()
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        // Only the menu button opens it: a swipe from the edge would fight the pages' swipe.
+        gesturesEnabled = drawer.isOpen,
+        scrimColor = OwlexColors.Scrim,
+        drawerContent = {
+            SideDrawer(
+                onOpenSettings = { fromDrawer(onOpenSettings) },
+                onOpenLog = { fromDrawer(onOpenLog) },
+                onCheckUpdates = { fromDrawer(onCheckUpdates) }
+            )
+        }
+    ) {
     Column(
         Modifier
             .fillMaxSize()
@@ -157,16 +182,14 @@ fun MainScreen(
         }
         val (rightIcon, rightAction) = when {
             onPinnedPage && pinned!!.id == "models" -> Iconsax.Question to onOpenModelsHelp
-            onPinnedPage || page == Tab.Apps.ordinal -> Iconsax.Setting to onOpenSettings
+            onPinnedPage || page == Tab.Apps.ordinal -> null to {}
             else -> Iconsax.Sound to {}
         }
         TopBar(
             title = title,
             rightIcon = rightIcon,
             onRight = rightAction,
-            onOpenSettings = onOpenSettings,
-            onOpenLog = onOpenLog,
-            onCheckUpdates = onCheckUpdates
+            onMenu = { scope.launch { drawer.open() } }
         )
 
         HorizontalPager(
@@ -181,7 +204,7 @@ fun MainScreen(
                     emptyHint = "Start a conversation with Owly",
                     onManageModels = { onOpenApp("models") }
                 )
-                Tab.Apps.ordinal -> AppsPage(apps, pinnedId, { onOpenApp(it.id) }, ::moveFirst, ::togglePin)
+                Tab.Apps.ordinal -> AppsPage(apps.filter { it.id != pinnedId }, pinnedId, { onOpenApp(it.id) }, ::moveFirst, ::togglePin)
                 else -> pinned?.let { AppContent(it, onManageModels = { onOpenApp("models") }) }
             }
         }
@@ -202,6 +225,7 @@ fun MainScreen(
                 onPinnedUnpin = { pinned?.let(::togglePin) }
             )
         }
+    }
     }
 }
 
@@ -229,34 +253,19 @@ fun AppContent(app: AppEntry, onManageModels: () -> Unit) {
     }
 }
 
-/** Menu on the left, the page's title in the middle, the page's own button on the right. */
+/** Menu on the left, the page's title in the middle, the page's own button (if any) on the right. */
 @Composable
 private fun TopBar(
     title: String,
-    rightIcon: ImageVector,
+    rightIcon: ImageVector?,
     onRight: () -> Unit,
-    onOpenSettings: () -> Unit,
-    onOpenLog: () -> Unit,
-    onCheckUpdates: () -> Unit
+    onMenu: () -> Unit
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
     Row(
         Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Box {
-            RoundIconButton(Iconsax.Menu, "Menu", onClick = { menuOpen = true })
-            DropdownMenu(
-                expanded = menuOpen,
-                onDismissRequest = { menuOpen = false },
-                containerColor = OwlexColors.Surface,
-                shape = RoundedCornerShape(18.dp)
-            ) {
-                MenuRow("Settings", Iconsax.Setting) { menuOpen = false; onOpenSettings() }
-                MenuRow("Log", Iconsax.Document) { menuOpen = false; onOpenLog() }
-                MenuRow("Check for updates", Iconsax.Import) { menuOpen = false; onCheckUpdates() }
-            }
-        }
+        RoundIconButton(Iconsax.Menu, "Menu", onClick = onMenu)
         AnimatedContent(
             targetState = title,
             modifier = Modifier.weight(1f),
@@ -276,18 +285,54 @@ private fun TopBar(
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "topRight"
         ) { icon ->
-            RoundIconButton(icon, icon.name, onClick = onRight)
+            if (icon != null) {
+                RoundIconButton(icon, icon.name, onClick = onRight)
+            } else {
+                // Keeps the title centred when the page has no button of its own.
+                Spacer(Modifier.size(OwlexSize.RoundButton))
+            }
+        }
+    }
+}
+
+/** The side menu: square edges, full height, opened by the menu button. */
+@Composable
+private fun SideDrawer(onOpenSettings: () -> Unit, onOpenLog: () -> Unit, onCheckUpdates: () -> Unit) {
+    ModalDrawerSheet(
+        drawerShape = RectangleShape,
+        drawerContainerColor = OwlexColors.Surface,
+        drawerContentColor = OwlexColors.TextPrimary,
+        modifier = Modifier.width(300.dp)
+    ) {
+        Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().padding(vertical = OwlexSpace.md)) {
+            Text(
+                "OwlexAi",
+                Modifier.padding(horizontal = OwlexSpace.lg, vertical = OwlexSpace.md),
+                style = OwlexType.TopTitle,
+                color = OwlexColors.TextPrimary
+            )
+            Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Divider))
+            Spacer(Modifier.height(OwlexSpace.xs))
+            DrawerRow("Settings", Iconsax.Setting, onOpenSettings)
+            DrawerRow("Log", Iconsax.Document, onOpenLog)
+            DrawerRow("Check for updates", Iconsax.Import, onCheckUpdates)
         }
     }
 }
 
 @Composable
-private fun MenuRow(text: String, icon: ImageVector, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(text, style = OwlexType.Body, color = OwlexColors.TextPrimary) },
-        leadingIcon = { Icon(icon, null, Modifier.size(20.dp), tint = OwlexColors.Icon) },
-        onClick = onClick
-    )
+private fun DrawerRow(text: String, icon: ImageVector, onClick: () -> Unit) {
+    Row(
+        Modifier
+            .fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(horizontal = OwlexSpace.lg, vertical = OwlexSpace.md),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(22.dp), tint = OwlexColors.Icon)
+        Spacer(Modifier.width(OwlexSpace.md))
+        Text(text, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+    }
 }
 
 // ---------------------------------------------------------------------------------------
