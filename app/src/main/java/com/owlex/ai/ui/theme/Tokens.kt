@@ -43,7 +43,9 @@ data class OwlexPalette(
     val iconMuted: Color,
     val primary: Color,
     val onPrimary: Color,
-    val skyFade: Color
+    val skyFade: Color,
+    val menu: Color,
+    val scrim: Color
 )
 
 /** Light: measured from the reference screens. */
@@ -64,7 +66,9 @@ val LightPalette = OwlexPalette(
     iconMuted = Color(0xFF6B6B6B),        // unselected tab icons
     primary = Color(0xFF0D0D0D),          // "Continue" capsule
     onPrimary = Color(0xFFFFFFFF),
-    skyFade = Color(0xFFEAF6FF)
+    skyFade = Color(0xFFEAF6FF),
+    menu = Color(0xEBF7F7F7),             // frosted long-press menu
+    scrim = Color(0x1F000000)             // dims the page behind it
 )
 
 /**
@@ -88,7 +92,9 @@ val DarkPalette = OwlexPalette(
     iconMuted = Color(0xFF8A8A8A),
     primary = Color(0xFFF2F2F2),          // the capsule turns white on black
     onPrimary = Color(0xFF000000),
-    skyFade = Color(0xFF07243D)
+    skyFade = Color(0xFF07243D),
+    menu = Color(0xEB1C1C1C),
+    scrim = Color(0x99000000)
 )
 
 val LocalOwlexPalette = staticCompositionLocalOf { LightPalette }
@@ -114,6 +120,8 @@ object OwlexColors {
     // Actions
     val Primary: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.primary
     val OnPrimary: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.onPrimary
+    val Menu: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.menu
+    val Scrim: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.scrim
 
     // Hero (onboarding sky). The same in both modes, except where it fades into the page.
     val SkyTop = Color(0xFF0B98F5)
@@ -196,6 +204,7 @@ object OwlexType {
     val GreetingSub = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 18.sp, lineHeight = 24.sp)
     val Tile = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 17.sp, lineHeight = 22.sp)
     val Button = TextStyle(fontFamily = Family, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp)
+    val TopTitle = TextStyle(fontFamily = Family, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 22.sp)
     val CardTitle = TextStyle(fontFamily = Family, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 20.sp)
     val Body = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 21.sp)
     val Bar = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 20.sp)

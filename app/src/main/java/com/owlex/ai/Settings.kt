@@ -7,13 +7,36 @@ import com.owlex.ai.ui.theme.ThemeMode
 object Settings {
     private const val PREFS = "settings"
     private const val KEY_THEME = "theme"
+    private const val KEY_APP_ORDER = "app_order"
+    private const val KEY_PINNED_APP = "pinned_app"
+
+    private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     fun themeMode(context: Context): ThemeMode {
-        val saved = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getString(KEY_THEME, null)
+        val saved = prefs(context).getString(KEY_THEME, null)
         return ThemeMode.entries.firstOrNull { it.name == saved } ?: ThemeMode.System
     }
 
     fun setThemeMode(context: Context, mode: ThemeMode) {
-        context.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY_THEME, mode.name).apply()
+        prefs(context).edit().putString(KEY_THEME, mode.name).apply()
+    }
+
+    /**
+     * The saved order of the Apps page. Apps added since it was saved go at the end;
+     * apps that no longer exist are dropped.
+     */
+    fun appOrder(context: Context, all: List<String>): List<String> {
+        val saved = prefs(context).getString(KEY_APP_ORDER, null)?.split(',').orEmpty().filter { it in all }
+        return saved + all.filter { it !in saved }
+    }
+
+    fun setAppOrder(context: Context, order: List<String>) {
+        prefs(context).edit().putString(KEY_APP_ORDER, order.joinToString(",")).apply()
+    }
+
+    fun pinnedApp(context: Context): String? = prefs(context).getString(KEY_PINNED_APP, null)
+
+    fun setPinnedApp(context: Context, id: String?) {
+        prefs(context).edit().putString(KEY_PINNED_APP, id).apply()
     }
 }

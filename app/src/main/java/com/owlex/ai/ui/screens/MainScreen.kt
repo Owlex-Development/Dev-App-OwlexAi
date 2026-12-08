@@ -65,6 +65,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.owlex.ai.Settings
 import com.owlex.ai.ui.components.Composer
 import com.owlex.ai.ui.components.FeatureTile
 import com.owlex.ai.ui.components.GreetingHeader
@@ -107,7 +108,8 @@ fun MainScreen(
     onOpenSettings: () -> Unit,
     onOpenDesignSystem: () -> Unit,
     onOpenLog: () -> Unit,
-    onCheckUpdates: () -> Unit
+    onCheckUpdates: () -> Unit,
+    onOpenModels: () -> Unit
 ) {
     val pager = rememberPagerState(initialPage = Tab.Home.ordinal) { Tab.entries.size }
     val scope = rememberCoroutineScope()
@@ -116,8 +118,25 @@ fun MainScreen(
     val page = Tab.entries[pager.currentPage]
     val keyboardOpen = WindowInsets.isImeVisible
 
+    // The apps' order and the one pinned to the tab bar, both saved.
+    var order by remember { mutableStateOf(Settings.appOrder(context, APPS.map { it.id })) }
+    var pinnedId by remember { mutableStateOf(Settings.pinnedApp(context)) }
+    val apps = order.mapNotNull { id -> APPS.firstOrNull { it.id == id } }
+    val pinned = APPS.firstOrNull { it.id == pinnedId }
+
     fun goTo(tab: Tab) = scope.launch { pager.animateScrollToPage(tab.ordinal) }
-    fun comingSoon(name: String) = Toast.makeText(context, "$name is coming soon", Toast.LENGTH_SHORT).show()
+    fun open(app: AppEntry) {
+        if (app.id == "models") onOpenModels()
+        else Toast.makeText(context, "${app.name} is coming soon", Toast.LENGTH_SHORT).show()
+    }
+    fun moveFirst(app: AppEntry) {
+        order = listOf(app.id) + order.filter { it != app.id }
+        Settings.setAppOrder(context, order)
+    }
+    fun togglePin(app: AppEntry) {
+        pinnedId = if (pinnedId == app.id) null else app.id
+        Settings.setPinnedApp(context, pinnedId)
+    }
 
     // Leaving the chat closes the keyboard.
     LaunchedEffect(page) { if (page != Tab.Assistant) focus.clearFocus() }
@@ -146,7 +165,7 @@ fun MainScreen(
             when (Tab.entries[index]) {
                 Tab.Home -> HomePage(updateState, onInstallUpdate, onStartChat = { goTo(Tab.Assistant) })
                 Tab.Assistant -> ChatPage(messages)
-                Tab.Apps -> AppsPage(onOpen = ::comingSoon)
+                Tab.Apps -> AppsPage(apps, pinnedId, ::open, ::moveFirst, ::togglePin)
             }
         }
 
@@ -155,7 +174,12 @@ fun MainScreen(
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
-            TabBar(page, { goTo(it) }, Modifier.padding(horizontal = OwlexSpace.lg))
+            TabBar(
+                page, { goTo(it) }, Modifier.padding(horizontal = OwlexSpace.lg),
+                pinned = pinned?.icon,
+                pinnedDescription = pinned?.name,
+                onPinned = { pinned?.let(::open) }
+            )
         }
     }
 }
@@ -201,7 +225,7 @@ private fun TopBar(
                     Tab.Apps -> "Apps"
                 },
                 Modifier.fillMaxWidth(),
-                style = OwlexType.CardTitle,
+                style = OwlexType.TopTitle,
                 color = OwlexColors.TextPrimary,
                 textAlign = TextAlign.Center
             )
@@ -308,7 +332,7 @@ private fun ChatPage(messages: SnapshotStateList<ChatMessage>) {
             models = MODELS,
             onModelChange = { model = it },
             onSend = ::send,
-            modifier = Modifier.padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs)
+            modifier = Modifier.padding(start = OwlexSpace.md, end = OwlexSpace.md, top = OwlexSpace.xs)
         )
     }
 }
@@ -376,40 +400,3 @@ private fun TypingDots() {
     }
 }
 
-// ---------------------------------------------------------------------------------------
-// Apps
-// ---------------------------------------------------------------------------------------
-
-private data class AppEntry(val name: String, val color: Color, val icon: ImageVector)
-
-private val APPS = listOf(
-    AppEntry("Terminal", OwlexColors.Graphite, Iconsax.Terminal),
-    AppEntry("Files", OwlexColors.Sky, Iconsax.Folder),
-    AppEntry("MCP", OwlexColors.Purple, Iconsax.Hierarchy),
-    AppEntry("Skills", OwlexColors.Yellow, Iconsax.MagicStar),
-    AppEntry("Plugins", OwlexColors.Teal, Iconsax.Plugin),
-    AppEntry("Browser", OwlexColors.Blue, Iconsax.Global),
-    AppEntry("Code editor", OwlexColors.Pink, Iconsax.Code)
-)
-
-/** The tools, as tiles. Each opens its own app later; for now they only say so. */
-@Composable
-private fun AppsPage(onOpen: (String) -> Unit) {
-    Column(
-        Modifier
-            .fillMaxSize()
-            .edgeFade()
-            .verticalScroll(rememberScrollState())
-            .padding(horizontal = OwlexSpace.lg, vertical = OwlexSize.EdgeFade)
-    ) {
-        APPS.chunked(2).forEach { row ->
-            Row(horizontalArrangement = Arrangement.spacedBy(OwlexSpace.md)) {
-                row.forEach { app ->
-                    FeatureTile(app.name, app.color, app.icon, Modifier.weight(1f), onClick = { onOpen(app.name) })
-                }
-                if (row.size == 1) Spacer(Modifier.weight(1f))
-            }
-            Spacer(Modifier.height(OwlexSpace.md))
-        }
-    }
-}

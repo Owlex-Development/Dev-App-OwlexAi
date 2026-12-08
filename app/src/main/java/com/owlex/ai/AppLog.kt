@@ -17,6 +17,7 @@ import java.util.concurrent.Executors
  */
 object AppLog {
     private const val FILE_NAME = "app.log"
+    const val CRASH_FILE = "last-crash.log"
     private const val MAX_BYTES = 300 * 1024L
     private const val KEEP_BYTES = 150 * 1024L
     private const val LOGCAT_LINES = 1500
@@ -31,9 +32,24 @@ object AppLog {
         override fun initialValue() = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
     }
 
-    /** Starts the log and records uncaught exceptions. Call once, from Application. */
+    /** Bumped on every line, so the uploader can tell whether there is anything new. */
+    @Volatile
+    var revision = 0L
+        private set
+
+    /**
+     * Starts a fresh log and records uncaught exceptions. Call once, from Application.
+     *
+     * Every launch starts from an empty log, so logs never pile up. If the last session
+     * ended in a crash, its log is kept once in [CRASH_FILE] so it can still be uploaded.
+     */
     fun init(context: Context) {
-        file = File(context.applicationContext.filesDir, FILE_NAME)
+        val dir = context.applicationContext.filesDir
+        val target = File(dir, FILE_NAME)
+        val lastSession = runCatching { target.readText() }.getOrDefault("")
+        if (lastSession.contains(" E/CRASH: ")) runCatching { File(dir, CRASH_FILE).writeText(lastSession) }
+        runCatching { target.writeText("") }
+        file = target
         i("App", "---- start: ${context.packageName} ${versionName(context)} ----")
 
         val previous = Thread.getDefaultUncaughtExceptionHandler()
@@ -56,6 +72,7 @@ object AppLog {
 
     private fun record(level: String, tag: String, msg: String, tr: Throwable?) {
         val line = format(level, tag, msg, tr)
+        revision++
         writer.execute { append(line) }
     }
 
@@ -89,12 +106,6 @@ object AppLog {
         runCatching { writer.submit { }.get() }
         val target = file ?: return ""
         return synchronized(lock) { runCatching { target.readText() }.getOrDefault("") }
-    }
-
-    fun clear() {
-        runCatching { writer.submit { }.get() }
-        synchronized(lock) { runCatching { file?.writeText("") } }
-        i("App", "Log cleared")
     }
 
     /**

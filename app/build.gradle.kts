@@ -30,6 +30,11 @@ android {
         versionName = "1.0.0"
 
         resourceConfigurations += listOf("en")
+
+        // Token for uploading the log to the logs repository (see LogUploader). Set by the
+        // release workflow from the LOG_UPLOAD_TOKEN secret; empty means uploading is off.
+        val logToken = System.getenv("OWLEX_LOG_TOKEN").orEmpty()
+        buildConfigField("String", "LOG_TOKEN", "\"$logToken\"")
     }
 
     signingConfigs {
@@ -57,6 +62,7 @@ android {
 
     buildFeatures {
         compose = true
+        buildConfig = true
     }
 
     compileOptions {

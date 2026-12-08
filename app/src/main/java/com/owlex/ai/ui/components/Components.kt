@@ -3,11 +3,14 @@ package com.owlex.ai.ui.components
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -46,6 +49,8 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -92,9 +97,16 @@ fun RoundIconButton(
     }
 }
 
-/** Top bar of an inner page: round back button, centered title. */
+/** Top bar of an inner page: round back button, bold centered title, optional action. */
 @Composable
-fun ScreenTopBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun ScreenTopBar(
+    title: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    action: ImageVector? = null,
+    actionDescription: String? = null,
+    onAction: () -> Unit = {}
+) {
     Row(
         modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs),
         verticalAlignment = Alignment.CenterVertically
@@ -103,11 +115,15 @@ fun ScreenTopBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifie
         Text(
             title,
             Modifier.weight(1f),
-            style = OwlexType.CardTitle,
+            style = OwlexType.TopTitle,
             color = OwlexColors.TextPrimary,
             textAlign = TextAlign.Center
         )
-        Spacer(Modifier.size(OwlexSize.RoundButton))
+        if (action != null) {
+            RoundIconButton(action, actionDescription, onClick = onAction)
+        } else {
+            Spacer(Modifier.size(OwlexSize.RoundButton))
+        }
     }
 }
 
@@ -243,14 +259,17 @@ fun NoticeCard(
 }
 
 /** A tile of the feature grid: label top-left, colored blob icon bottom-left. */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun FeatureTile(
     label: String,
     color: Color,
     glyph: ImageVector?,
     modifier: Modifier = Modifier,
+    onLongClick: (() -> Unit)? = null,
     onClick: () -> Unit = {}
 ) {
+    val haptics = LocalHapticFeedback.current
     Column(
         modifier
             .height(OwlexSize.Tile)
@@ -258,7 +277,15 @@ fun FeatureTile(
             .clip(OwlexRadius.TileShape)
             .background(OwlexColors.Surface)
             .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.TileShape)
-            .clickable(onClick = onClick)
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick?.let {
+                    {
+                        haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                        it()
+                    }
+                }
+            )
             .padding(OwlexSpace.lg),
         verticalArrangement = Arrangement.SpaceBetween
     ) {
@@ -555,9 +582,19 @@ fun Modifier.edgeFade(top: Dp = OwlexSize.EdgeFade, bottom: Dp = OwlexSize.EdgeF
 
 enum class Tab { Home, Assistant, Apps }
 
-/** Three tabs; the selected one sits in a grey pill and uses its filled icon. */
+/**
+ * Three tabs; the selected one sits in a grey pill and uses its filled icon. A [pinned]
+ * app, when there is one, sits after them as a shortcut.
+ */
 @Composable
-fun TabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+fun TabBar(
+    selected: Tab,
+    onSelect: (Tab) -> Unit,
+    modifier: Modifier = Modifier,
+    pinned: ImageVector? = null,
+    pinnedDescription: String? = null,
+    onPinned: () -> Unit = {}
+) {
     Row(
         modifier.fillMaxWidth().height(OwlexSize.TabBarHeight),
         horizontalArrangement = Arrangement.spacedBy(OwlexSpace.lg, Alignment.CenterHorizontally),
@@ -585,6 +622,49 @@ fun TabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier
                     icon, tab.name, Modifier.size(OwlexSize.TabIcon),
                     tint = if (isSelected) OwlexColors.Icon else OwlexColors.IconMuted
                 )
+            }
+        }
+        if (pinned != null) {
+            Box(
+                Modifier
+                    .size(OwlexSize.TabPillWidth, OwlexSize.TabPillHeight)
+                    .clip(OwlexRadius.PillShape)
+                    .clickable(onClick = onPinned),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(pinned, pinnedDescription, Modifier.size(OwlexSize.TabIcon), tint = OwlexColors.IconMuted)
+            }
+        }
+    }
+}
+
+/**
+ * The frosted menu that opens over a long-pressed tile: rows of icon and label on a
+ * translucent panel.
+ */
+@Composable
+fun ContextMenu(items: List<Pair<ImageVector, String>>, onSelect: (Int) -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(OwlexRadius.Tile)
+    Column(
+        modifier
+            .width(IntrinsicSize.Max)
+            .softShadow(shape, 16.dp)
+            .clip(shape)
+            .background(OwlexColors.Menu)
+            .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+            .padding(vertical = OwlexSpace.xs)
+    ) {
+        items.forEachIndexed { index, (icon, label) ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clickable { onSelect(index) }
+                    .padding(horizontal = OwlexSpace.lg, vertical = OwlexSpace.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(icon, null, Modifier.size(20.dp), tint = OwlexColors.Icon)
+                Spacer(Modifier.width(OwlexSpace.md))
+                Text(label, style = OwlexType.Body, color = OwlexColors.TextPrimary)
             }
         }
     }

@@ -23,13 +23,14 @@ import com.owlex.ai.ui.screens.ChatMessage
 import com.owlex.ai.ui.screens.DesignSystemScreen
 import com.owlex.ai.ui.screens.LogScreen
 import com.owlex.ai.ui.screens.MainScreen
+import com.owlex.ai.ui.screens.ModelsScreen
 import com.owlex.ai.ui.screens.SettingsScreen
 import com.owlex.ai.ui.theme.OwlexTheme
 import com.owlex.ai.ui.theme.ThemeMode
 import com.owlex.ai.update.UpdateManager
 
 /** Main holds Home, Chat and Apps; the other screens open from its menu and buttons. */
-private enum class Screen { Main, Settings, DesignSystem, Log }
+private enum class Screen { Main, Settings, Models, DesignSystem, Log }
 
 class MainActivity : ComponentActivity() {
 
@@ -81,8 +82,10 @@ class MainActivity : ComponentActivity() {
                         onOpenSettings = { open(Screen.Settings) },
                         onOpenDesignSystem = { open(Screen.DesignSystem) },
                         onOpenLog = { open(Screen.Log) },
-                        onCheckUpdates = { UpdateManager.checkAndDownload() }
+                        onCheckUpdates = { UpdateManager.checkAndDownload() },
+                        onOpenModels = { open(Screen.Models) }
                     )
+                    Screen.Models -> ModelsScreen(onBack = ::back)
                     Screen.Settings -> SettingsScreen(
                         themeMode = themeMode,
                         onThemeModeChange = {
@@ -107,6 +110,12 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onStop() {
+        super.onStop()
+        // Leaving the app: make sure GitHub has the latest log.
+        LogUploader.uploadNow()
     }
 
     /** Opens the downloaded update in an external installer app. */

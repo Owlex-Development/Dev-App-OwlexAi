@@ -82,6 +82,10 @@ jobs:
           fi
 
       - name: Unit tests and release build
+        env:
+          # Lets the app upload its log to the logs repository. Optional: without it the
+          # app simply does not upload.
+          OWLEX_LOG_TOKEN: ${{ secrets.LOG_UPLOAD_TOKEN }}
         run: |
           set -o pipefail
           ./gradlew --no-daemon testDebugUnitTest assembleRelease 2>&1 | tee build.log
