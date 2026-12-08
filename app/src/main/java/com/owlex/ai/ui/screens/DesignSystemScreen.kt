@@ -21,8 +21,6 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
-import androidx.compose.material3.Switch
-import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -68,8 +66,6 @@ import com.owlex.ai.update.UpdateManager
 fun DesignSystemScreen(
     versionName: String,
     updateState: UpdateManager.State,
-    autoInstall: Boolean,
-    onAutoInstallChange: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
     onOpenLog: () -> Unit,
@@ -104,7 +100,7 @@ fun DesignSystemScreen(
             Section("Apps grid") { AppsPreview() }
             Section("Onboarding") { OnboardingPreview() }
             Section("Updates") {
-                UpdatesSection(versionName, updateState, autoInstall, onAutoInstallChange, onCheckUpdates, onInstallUpdate, onOpenLog)
+                UpdatesSection(versionName, updateState, onCheckUpdates, onInstallUpdate, onOpenLog)
             }
         }
     }
@@ -380,45 +376,26 @@ private fun OnboardingPreview() {
 private fun UpdatesSection(
     versionName: String,
     state: UpdateManager.State,
-    autoInstall: Boolean,
-    onAutoInstallChange: (Boolean) -> Unit,
     onCheck: () -> Unit,
     onInstall: () -> Unit,
     onOpenLog: () -> Unit
 ) {
     Card {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Version $versionName", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
-                Text(describe(state), style = OwlexType.Body, color = OwlexColors.TextTertiary)
-            }
-        }
-        Spacer(Modifier.height(OwlexSpace.md))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                Text("Install automatically", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
-                Text("When Android allows it, without asking", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
-            }
-            Switch(
-                checked = autoInstall,
-                onCheckedChange = onAutoInstallChange,
-                colors = SwitchDefaults.colors(
-                    checkedTrackColor = OwlexColors.Success,
-                    checkedThumbColor = Color.White,
-                    uncheckedTrackColor = OwlexColors.FillSelected,
-                    uncheckedThumbColor = Color.White,
-                    uncheckedBorderColor = Color.Transparent
-                )
-            )
-        }
+        Text("Version $versionName", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+        Text(describe(state), style = OwlexType.Body, color = OwlexColors.TextTertiary)
+        Spacer(Modifier.height(OwlexSpace.xs))
+        Text(
+            "Updates download here; an installer app installs them.",
+            style = OwlexType.Hint,
+            color = OwlexColors.TextTertiary
+        )
         Spacer(Modifier.height(OwlexSpace.md))
         Row(horizontalArrangement = Arrangement.spacedBy(OwlexSpace.sm)) {
             SecondaryButton("Open log", onClick = onOpenLog, modifier = Modifier.weight(1f))
             if (state is UpdateManager.State.Ready) {
                 PrimaryButton("Install", onClick = onInstall, modifier = Modifier.weight(1f))
             } else {
-                val busy = state is UpdateManager.State.Checking || state is UpdateManager.State.Downloading ||
-                    state is UpdateManager.State.Installing
+                val busy = state is UpdateManager.State.Checking || state is UpdateManager.State.Downloading
                 PrimaryButton("Check now", onClick = onCheck, modifier = Modifier.weight(1f), enabled = !busy)
             }
         }
@@ -431,7 +408,6 @@ internal fun describe(state: UpdateManager.State): String = when (state) {
     UpdateManager.State.UpToDate -> "You're up to date"
     is UpdateManager.State.Downloading -> "Downloading ${state.version}… ${state.progress}%"
     is UpdateManager.State.Ready -> "Version ${state.info.versionName} is ready to install"
-    is UpdateManager.State.Installing -> "Installing ${state.version}…"
     is UpdateManager.State.Failed -> state.reason
 }
 

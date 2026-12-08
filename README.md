@@ -11,15 +11,9 @@ Android app (Kotlin, Jetpack Compose).
 ## In-app updates
 
 On every launch the app reads the latest GitHub release of this repository and, when it is
-newer, downloads its APK in the background.
-
-- If Android allows it (Android 12+, and this copy was installed by the app itself) and
-  "Install automatically" is on, the update installs silently and the app restarts.
-- Otherwise the update waits: an "Update ready" card appears, and tapping it shows the
-  system install dialog.
-
-A copy installed by hand (from a browser or file manager) always needs that dialog once;
-after the first in-app update the app is its own installer and later updates can be silent.
+newer, downloads its APK in the background. The app never installs anything itself: an
+"Update ready" card appears, and tapping it hands the APK to an external installer (the
+system package installer, or an installer app such as Owlex ApkInstall), which installs it.
 
 ## Build
 

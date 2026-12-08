@@ -3,10 +3,9 @@
 
     <!-- Update checks and downloads from GitHub releases. -->
     <uses-permission android:name="android.permission.INTERNET" />
-    <!-- Installing the downloaded update. The user grants it once in "Install unknown apps". -->
+    <!-- Lets this app hand a downloaded update to the system package installer. The
+         installation itself is done by that installer (or another one the user picks). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
-    <!-- Lets Android 12+ install our own updates without a confirmation dialog. -->
-    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" />
 
     <application
         android:name=".OwlexApp"
@@ -29,8 +28,14 @@
             </intent-filter>
         </activity>
 
-        <receiver
-            android:name=".update.InstallResultReceiver"
-            android:exported="false" />
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.updates"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/update_paths" />
+        </provider>
     </application>
 </manifest>

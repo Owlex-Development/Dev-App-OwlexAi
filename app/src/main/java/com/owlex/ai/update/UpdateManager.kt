@@ -1,12 +1,8 @@
 package com.owlex.ai.update
 
-import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageInstaller
-import android.net.Uri
-import android.os.Build
-import android.provider.Settings
+import androidx.core.content.FileProvider
 import com.owlex.ai.AppLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -23,21 +19,15 @@ import java.net.URL
 /**
  * In-app updates from GitHub releases.
  *
- * The update is always downloaded in the background. Then:
- * - when Android allows it (12+, and this app installed its current version itself), and
- *   auto-install is on, it is installed silently and the app restarts on the new version;
- * - otherwise it waits in [State.Ready] until the user taps Install, which shows the
- *   system confirmation dialog.
- *
- * The very first update of a sideloaded copy always needs that confirmation: Android only
- * lets an app update itself silently once it is its own "installer of record", which it
- * becomes after installing one update through this class.
+ * The app only downloads: the update is fetched in the background and then waits in
+ * [State.Ready]. Installing is left to an external installer: [installIntent] hands the
+ * APK to whichever app installs APKs on the device (the system package installer, or an
+ * installer such as Owlex ApkInstall), and that app does the installation.
  */
 object UpdateManager {
     private const val TAG = "UpdateManager"
-    private const val PREFS = "updates"
-    private const val KEY_AUTO_INSTALL = "auto_install"
     private const val UPDATES_DIR = "updates"
+    private const val APK_MIME = "application/vnd.android.package-archive"
 
     sealed interface State {
         object Idle : State
@@ -45,7 +35,6 @@ object UpdateManager {
         object UpToDate : State
         data class Downloading(val version: String, val progress: Int) : State
         data class Ready(val info: UpdateChecker.UpdateInfo, val file: File) : State
-        data class Installing(val version: String) : State
         data class Failed(val reason: String) : State
     }
 
@@ -55,7 +44,6 @@ object UpdateManager {
 
     private lateinit var app: Context
     private var job: Job? = null
-    private var lastReady: State.Ready? = null
 
     fun init(context: Context) {
         app = context.applicationContext
@@ -67,27 +55,9 @@ object UpdateManager {
         }
     }
 
-    var autoInstall: Boolean
-        get() = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).getBoolean(KEY_AUTO_INSTALL, true)
-        set(value) = app.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit()
-            .putBoolean(KEY_AUTO_INSTALL, value).apply()
-
-    /** Whether "Install unknown apps" is granted to this app. */
-    fun canInstall(): Boolean = app.packageManager.canRequestPackageInstalls()
-
-    /** Whether Android will install our update without showing a dialog. */
-    fun canInstallSilently(): Boolean {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S || !canInstall()) return false
-        val installer = runCatching {
-            app.packageManager.getInstallSourceInfo(app.packageName).installingPackageName
-        }.getOrNull()
-        return installer == app.packageName
-    }
-
     /** Checks GitHub and, when there is a newer version, downloads it. Safe to call often. */
     fun checkAndDownload() {
         if (job?.isActive == true) return
-        if (_state.value is State.Installing) return
         job = scope.launch {
             _state.value = State.Checking
             when (val result = UpdateChecker.check(app)) {
@@ -134,12 +104,7 @@ object UpdateManager {
                 AppLog.i(TAG, "Downloaded ${target.length() / 1024} KB")
             }
             _state.value = State.Ready(info, target)
-            if (autoInstall && canInstallSilently()) {
-                AppLog.i(TAG, "Installing ${info.versionName} silently")
-                install()
-            } else {
-                AppLog.i(TAG, "Update ${info.versionName} is ready; waiting for the user")
-            }
+            AppLog.i(TAG, "Update ${info.versionName} is ready; waiting for the user to install it")
         } catch (e: Exception) {
             AppLog.e(TAG, "Download failed", e)
             _state.value = State.Failed("Download failed: ${e.message ?: e.javaClass.simpleName}")
@@ -147,77 +112,16 @@ object UpdateManager {
     }
 
     /**
-     * Installs the downloaded update. Returns an intent the caller must start when the user
-     * first has to allow "Install unknown apps" for this app; null when installation started.
+     * The intent that hands the downloaded APK to an external installer, or null when no
+     * update is ready. Android lets the user pick the installer when there is more than one.
      */
-    fun install(): Intent? {
+    fun installIntent(): Intent? {
         val ready = _state.value as? State.Ready ?: return null
-        lastReady = ready
-        if (!canInstall()) {
-            return Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:${app.packageName}"))
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        _state.value = State.Installing(ready.info.versionName)
-        scope.launch {
-            try {
-                commit(ready.file)
-            } catch (e: Exception) {
-                AppLog.e(TAG, "Install failed to start", e)
-                _state.value = State.Failed("Install failed: ${e.message ?: e.javaClass.simpleName}")
-            }
-        }
-        return null
-    }
-
-    private fun commit(apk: File) {
-        val installer = app.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(app.packageName)
-            setSize(apk.length())
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED)
-            }
-        }
-        val sessionId = installer.createSession(params)
-        installer.openSession(sessionId).use { session ->
-            apk.inputStream().use { input ->
-                session.openWrite("base.apk", 0, apk.length()).use { output ->
-                    input.copyTo(output)
-                    session.fsync(output)
-                }
-            }
-            val callback = PendingIntent.getBroadcast(
-                app,
-                sessionId,
-                Intent(app, InstallResultReceiver::class.java),
-                // Mutable: the installer adds the status extras to this intent.
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_MUTABLE
-            )
-            AppLog.d(TAG, "Committing install session $sessionId")
-            session.commit(callback.intentSender)
-        }
-    }
-
-    /** Called by [InstallResultReceiver] with what the system installer reported. */
-    internal fun onInstallResult(status: Int, message: String?) {
-        when (status) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> Unit // The confirmation dialog is up.
-            PackageInstaller.STATUS_SUCCESS -> AppLog.i(TAG, "Update installed")
-            PackageInstaller.STATUS_FAILURE_ABORTED -> {
-                AppLog.w(TAG, "The user cancelled the update")
-                restoreReady()
-            }
-            else -> {
-                AppLog.e(TAG, "Install failed: status $status, $message")
-                _state.value = State.Failed("Install failed: ${message ?: "status $status"}")
-            }
-        }
-    }
-
-    /** Puts a cancelled install back in Ready, so the Install button is offered again. */
-    private fun restoreReady() {
-        val ready = lastReady
-        _state.value = if (ready != null && ready.file.exists()) ready else State.Idle
+        val uri = FileProvider.getUriForFile(app, "${app.packageName}.updates", ready.file)
+        AppLog.i(TAG, "Handing ${ready.file.name} to an external installer")
+        return Intent(Intent.ACTION_VIEW)
+            .setDataAndType(uri, APK_MIME)
+            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     }
 
     private fun updatesDir(): File = File(app.filesDir, UPDATES_DIR).apply { mkdirs() }

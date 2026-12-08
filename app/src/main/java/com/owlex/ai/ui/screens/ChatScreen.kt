@@ -179,7 +179,7 @@ private fun EmptyState(updateState: UpdateManager.State, onInstallUpdate: () -> 
                 "🎁", "Update ${updateState.info.versionName} is ready", "Tap to install it now",
                 onClick = onInstallUpdate
             )
-            is UpdateManager.State.Downloading, is UpdateManager.State.Installing -> NoticeCard(
+            is UpdateManager.State.Downloading -> NoticeCard(
                 "⬇️", "Updating OwlexAi", describe(updateState)
             )
             else -> NoticeCard("🦉", "Hi, I'm Owly", "Ask me anything to get started")

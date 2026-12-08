@@ -1,6 +1,8 @@
 package com.owlex.ai
 
+import android.content.ActivityNotFoundException
 import android.os.Bundle
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
@@ -24,13 +26,9 @@ private enum class Screen { Chat, DesignSystem, Log }
 
 class MainActivity : ComponentActivity() {
 
-    private var autoInstall by mutableStateOf(true)
-    private var pendingPermission = false
-
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        autoInstall = UpdateManager.autoInstall
         // Look for an update on every launch; it downloads in the background.
         if (savedInstanceState == null) UpdateManager.checkAndDownload()
 
@@ -59,11 +57,6 @@ class MainActivity : ComponentActivity() {
                     Screen.DesignSystem -> DesignSystemScreen(
                         versionName = versionName,
                         updateState = updateState,
-                        autoInstall = autoInstall,
-                        onAutoInstallChange = {
-                            autoInstall = it
-                            UpdateManager.autoInstall = it
-                        },
                         onCheckUpdates = { UpdateManager.checkAndDownload() },
                         onInstallUpdate = ::installUpdate,
                         onOpenLog = { open(Screen.Log) },
@@ -75,19 +68,14 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
-        // Back from "Install unknown apps" with the permission granted: carry on installing.
-        if (pendingPermission && UpdateManager.canInstall()) {
-            pendingPermission = false
-            installUpdate()
-        }
-    }
-
+    /** Opens the downloaded update in an external installer app. */
     private fun installUpdate() {
-        val permissionIntent = UpdateManager.install() ?: return
-        AppLog.i("MainActivity", "Asking for the install-unknown-apps permission")
-        pendingPermission = true
-        startActivity(permissionIntent)
+        val intent = UpdateManager.installIntent() ?: return
+        try {
+            startActivity(intent)
+        } catch (e: ActivityNotFoundException) {
+            AppLog.e("MainActivity", "No app can install APKs", e)
+            Toast.makeText(this, "No installer app found", Toast.LENGTH_LONG).show()
+        }
     }
 }
