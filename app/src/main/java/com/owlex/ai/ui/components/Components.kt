@@ -1,0 +1,473 @@
+package com.owlex.ai.ui.components
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.GenericShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.Dp
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.owlex.ai.ui.theme.OwlexColors
+import com.owlex.ai.ui.theme.OwlexIcons
+import com.owlex.ai.ui.theme.OwlexRadius
+import com.owlex.ai.ui.theme.OwlexSize
+import com.owlex.ai.ui.theme.OwlexSpace
+import com.owlex.ai.ui.theme.OwlexType
+import com.owlex.ai.ui.theme.softShadow
+import kotlin.math.PI
+import kotlin.math.cos
+import kotlin.math.sin
+
+// ---------------------------------------------------------------------------------------
+// Buttons
+// ---------------------------------------------------------------------------------------
+
+/** The 44 dp white circle in the top corners (menu, voice, settings). */
+@Composable
+fun RoundIconButton(
+    icon: ImageVector,
+    contentDescription: String?,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    container: Color = OwlexColors.Surface,
+    tint: Color = OwlexColors.Icon,
+    bordered: Boolean = true
+) {
+    Box(
+        modifier = modifier
+            .size(OwlexSize.RoundButton)
+            .then(if (bordered) Modifier.softShadow(CircleShape, 6.dp) else Modifier)
+            .clip(CircleShape)
+            .background(container)
+            .then(if (bordered) Modifier.border(OwlexSize.Hairline, OwlexColors.Border, CircleShape) else Modifier)
+            .clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, contentDescription, Modifier.size(OwlexSize.RoundButtonIcon), tint = tint)
+    }
+}
+
+/** The black "Continue" capsule. */
+@Composable
+fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .height(OwlexSize.PrimaryButton)
+            .clip(OwlexRadius.PillShape)
+            .background(if (enabled) OwlexColors.Primary else OwlexColors.Primary.copy(alpha = 0.3f))
+            .clickable(enabled = enabled, onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, style = OwlexType.Button, color = OwlexColors.OnPrimary)
+    }
+}
+
+/** White capsule with a hairline border: the quiet partner of [PrimaryButton]. */
+@Composable
+fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, enabled: Boolean = true) {
+    Box(
+        modifier = modifier
+            .height(OwlexSize.PrimaryButton)
+            .clip(OwlexRadius.PillShape)
+            .background(OwlexColors.Surface)
+            .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.PillShape)
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = OwlexSpace.lg),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            text,
+            style = OwlexType.Button,
+            color = if (enabled) OwlexColors.TextPrimary else OwlexColors.TextPlaceholder
+        )
+    }
+}
+
+/** Small grey pill, as used for chips and compact actions. */
+@Composable
+fun Chip(text: String, onClick: () -> Unit, modifier: Modifier = Modifier, selected: Boolean = false) {
+    Box(
+        modifier = modifier
+            .height(36.dp)
+            .clip(OwlexRadius.PillShape)
+            .background(if (selected) OwlexColors.Primary else OwlexColors.Fill)
+            .clickable(onClick = onClick)
+            .padding(horizontal = OwlexSpace.md),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, style = OwlexType.CardTitle, color = if (selected) OwlexColors.OnPrimary else OwlexColors.TextPrimary)
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Text blocks
+// ---------------------------------------------------------------------------------------
+
+/** "Good morning 👋 / What are we tackling today?" */
+@Composable
+fun GreetingHeader(title: String, subtitle: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(title, style = OwlexType.Greeting, color = OwlexColors.TextPrimary, textAlign = TextAlign.Center)
+        Text(subtitle, style = OwlexType.GreetingSub, color = OwlexColors.TextSecondary, textAlign = TextAlign.Center)
+    }
+}
+
+/** Centered grey helper line: "Tap and hold an item to pin it to the tab bar". */
+@Composable
+fun HintText(text: String, modifier: Modifier = Modifier) {
+    Text(
+        text,
+        modifier = modifier.fillMaxWidth(),
+        style = OwlexType.Hint,
+        color = OwlexColors.TextHint,
+        textAlign = TextAlign.Center
+    )
+}
+
+// ---------------------------------------------------------------------------------------
+// Cards
+// ---------------------------------------------------------------------------------------
+
+/**
+ * The notification card. With [stacked], a second card peeks out underneath, the way
+ * several waiting notices are shown on the home screen.
+ */
+@Composable
+fun NoticeCard(
+    emoji: String,
+    title: String,
+    body: String,
+    modifier: Modifier = Modifier,
+    stacked: Boolean = true,
+    onClick: () -> Unit = {}
+) {
+    Box(modifier.fillMaxWidth()) {
+        if (stacked) {
+            Box(
+                Modifier
+                    .padding(horizontal = OwlexSpace.sm)
+                    .offset(y = 10.dp)
+                    .fillMaxWidth()
+                    .height(OwlexSize.NoticeCard)
+                    .softShadow(OwlexRadius.CardShape, 6.dp)
+                    .clip(OwlexRadius.CardShape)
+                    .background(OwlexColors.Surface)
+                    .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.CardShape)
+            )
+        }
+        Row(
+            Modifier
+                .fillMaxWidth()
+                .height(OwlexSize.NoticeCard)
+                .softShadow(OwlexRadius.CardShape)
+                .clip(OwlexRadius.CardShape)
+                .background(OwlexColors.Surface)
+                .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.CardShape)
+                .clickable(onClick = onClick)
+                .padding(horizontal = OwlexSpace.md),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(emoji, style = OwlexType.Title.copy(fontSize = OwlexType.Title.fontSize * 1.25f))
+            Spacer(Modifier.width(OwlexSpace.sm))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Clip)
+                Text(body, style = OwlexType.Body, color = OwlexColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Clip)
+            }
+        }
+    }
+}
+
+/** A tile of the feature grid: label top-left, colored blob icon bottom-left. */
+@Composable
+fun FeatureTile(
+    label: String,
+    color: Color,
+    glyph: String?,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit = {}
+) {
+    Column(
+        modifier
+            .height(OwlexSize.Tile)
+            .softShadow(OwlexRadius.TileShape, 8.dp)
+            .clip(OwlexRadius.TileShape)
+            .background(OwlexColors.Surface)
+            .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.TileShape)
+            .clickable(onClick = onClick)
+            .padding(OwlexSpace.lg),
+        verticalArrangement = Arrangement.SpaceBetween
+    ) {
+        Text(label, style = OwlexType.Tile, color = OwlexColors.TextPrimary)
+        IconBlob(color, glyph)
+    }
+}
+
+/** Eight soft lobes, the shape behind every feature icon. */
+val FlowerShape: Shape = GenericShape { size, _ ->
+    val cx = size.width / 2
+    val cy = size.height / 2
+    val radius = minOf(cx, cy)
+    val steps = 120
+    for (i in 0..steps) {
+        val t = 2 * PI * i / steps
+        val r = radius * (0.94 + 0.06 * cos(8 * t))
+        val x = cx + (r * cos(t)).toFloat()
+        val y = cy + (r * sin(t)).toFloat()
+        if (i == 0) moveTo(x, y) else lineTo(x, y)
+    }
+    close()
+}
+
+/** A colored blob with a lighter top-left sheen and a small white glyph. */
+@Composable
+fun IconBlob(color: Color, glyph: String?, modifier: Modifier = Modifier, size: Dp = OwlexSize.TileIcon) {
+    Box(
+        modifier
+            .size(size)
+            .clip(FlowerShape)
+            // Default start/end run corner to corner: light top-left, full color bottom-right.
+            .background(Brush.linearGradient(listOf(lerpWhite(color, 0.35f), color))),
+        contentAlignment = Alignment.Center
+    ) {
+        if (glyph != null) {
+            Text(
+                glyph,
+                color = Color.White,
+                style = OwlexType.Label.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.5f).sp),
+                textAlign = TextAlign.Center
+            )
+        }
+    }
+}
+
+private fun lerpWhite(c: Color, t: Float) = Color(
+    red = c.red + (1f - c.red) * t,
+    green = c.green + (1f - c.green) * t,
+    blue = c.blue + (1f - c.blue) * t,
+    alpha = c.alpha
+)
+
+// ---------------------------------------------------------------------------------------
+// Bars
+// ---------------------------------------------------------------------------------------
+
+/** The "Ask anything" pill: plus on the left, mic on the right, centered placeholder. */
+@Composable
+fun PromptBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Ask anything",
+    onPlus: () -> Unit = {},
+    onMic: () -> Unit = {}
+) {
+    InputPill(value, onValueChange, placeholder, OwlexIcons.Plus, onPlus, OwlexIcons.Mic, onMic, modifier)
+}
+
+/** The "Search" pill on the apps screen. */
+@Composable
+fun SearchBar(
+    value: String,
+    onValueChange: (String) -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "Search",
+    onMic: () -> Unit = {}
+) {
+    InputPill(value, onValueChange, placeholder, OwlexIcons.Search, {}, OwlexIcons.Mic, onMic, modifier)
+}
+
+@Composable
+private fun InputPill(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    leading: ImageVector,
+    onLeading: () -> Unit,
+    trailing: ImageVector,
+    onTrailing: () -> Unit,
+    modifier: Modifier
+) {
+    Row(
+        modifier
+            .fillMaxWidth()
+            .height(OwlexSize.Bar)
+            .softShadow(OwlexRadius.PillShape, 4.dp)
+            .clip(OwlexRadius.PillShape)
+            .background(OwlexColors.Fill)
+            .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.PillShape)
+            .padding(horizontal = OwlexSpace.sm),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(
+            leading, null,
+            Modifier.size(OwlexSize.BarIcon).clip(CircleShape).clickable(onClick = onLeading),
+            tint = OwlexColors.Icon
+        )
+        Box(Modifier.weight(1f).padding(horizontal = OwlexSpace.sm), contentAlignment = Alignment.Center) {
+            if (value.isEmpty()) {
+                Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                singleLine = true,
+                textStyle = OwlexType.Bar.copy(
+                    color = OwlexColors.TextPrimary,
+                    textAlign = if (value.isEmpty()) TextAlign.Center else TextAlign.Start
+                ),
+                cursorBrush = SolidColor(OwlexColors.TextPrimary),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Icon(
+            trailing, null,
+            Modifier.size(OwlexSize.BarIcon).clip(CircleShape).clickable(onClick = onTrailing),
+            tint = OwlexColors.Icon
+        )
+    }
+}
+
+enum class Tab { Home, Assistant, Apps }
+
+/** Three tabs; the selected one sits in a grey pill and uses its filled icon. */
+@Composable
+fun TabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().height(OwlexSize.TabBarHeight),
+        horizontalArrangement = Arrangement.spacedBy(OwlexSpace.lg, Alignment.CenterHorizontally),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Tab.entries.forEach { tab ->
+            val isSelected = tab == selected
+            val icon = when (tab) {
+                Tab.Home -> if (isSelected) OwlexIcons.HomeFilled else OwlexIcons.Home
+                Tab.Assistant -> if (isSelected) OwlexIcons.OwlFilled else OwlexIcons.Owl
+                Tab.Apps -> if (isSelected) OwlexIcons.AppsFilled else OwlexIcons.Apps
+            }
+            Box(
+                Modifier
+                    .size(OwlexSize.TabPillWidth, OwlexSize.TabPillHeight)
+                    .clip(OwlexRadius.PillShape)
+                    .background(if (isSelected) OwlexColors.FillSelected else Color.Transparent)
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null
+                    ) { onSelect(tab) },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    icon, tab.name, Modifier.size(OwlexSize.TabIcon),
+                    tint = if (isSelected) OwlexColors.Icon else OwlexColors.IconMuted
+                )
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------------------------------
+// Hero
+// ---------------------------------------------------------------------------------------
+
+/** The blue sky that fades to white, with a glow behind the mascot. */
+fun Modifier.skyBackground(): Modifier = this
+    .background(
+        Brush.verticalGradient(
+            0f to OwlexColors.SkyTop,
+            0.42f to OwlexColors.SkyGlow,
+            0.68f to OwlexColors.SkyFade,
+            0.8f to OwlexColors.Surface
+        )
+    )
+
+/** The light-blue speech bubble with a small tail dot. */
+@Composable
+fun SpeechBubble(text: String, modifier: Modifier = Modifier) {
+    Column(modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            Modifier
+                .clip(RoundedCornerShape(18.dp))
+                .background(OwlexColors.Bubble)
+                .padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs)
+        ) {
+            Text(text, style = OwlexType.Body, color = OwlexColors.BubbleText)
+        }
+        Spacer(Modifier.height(OwlexSpace.xxs))
+        Box(Modifier.size(8.dp).clip(CircleShape).background(OwlexColors.Bubble))
+    }
+}
+
+/** Owly, the mascot: a soft white round owl with two dark eyes. */
+@Composable
+fun Mascot(modifier: Modifier = Modifier, size: Dp = 168.dp) {
+    Canvas(modifier.size(size)) {
+        val w = this.size.width
+        // Soft contact shadow
+        drawOval(
+            Color.Black.copy(alpha = 0.08f),
+            topLeft = Offset(w * 0.22f, w * 0.88f),
+            size = Size(w * 0.56f, w * 0.08f)
+        )
+        val shading = Brush.radialGradient(
+            0f to Color.White,
+            0.65f to Color(0xFFF5F8FC),
+            1f to Color(0xFFD9E3EE),
+            center = Offset(w * 0.42f, w * 0.40f),
+            radius = w * 0.55f
+        )
+        // Ear tufts
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.22f, w * 0.34f); lineTo(w * 0.24f, w * 0.19f); lineTo(w * 0.38f, w * 0.25f); close()
+                moveTo(w * 0.78f, w * 0.34f); lineTo(w * 0.76f, w * 0.19f); lineTo(w * 0.62f, w * 0.25f); close()
+            },
+            shading
+        )
+        drawCircle(shading, radius = w * 0.38f, center = Offset(w * 0.5f, w * 0.52f))
+        // Eyes with a small highlight
+        listOf(0.40f, 0.60f).forEach { x ->
+            drawOval(Color(0xFF151515), topLeft = Offset(w * (x - 0.045f), w * 0.44f), size = Size(w * 0.09f, w * 0.12f))
+            drawCircle(Color.White.copy(alpha = 0.8f), radius = w * 0.012f, center = Offset(w * (x - 0.012f), w * 0.47f))
+        }
+        // Small beak
+        drawPath(
+            Path().apply {
+                moveTo(w * 0.47f, w * 0.585f); lineTo(w * 0.53f, w * 0.585f); lineTo(w * 0.5f, w * 0.63f); close()
+            },
+            OwlexColors.Orange
+        )
+    }
+}
