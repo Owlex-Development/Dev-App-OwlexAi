@@ -95,10 +95,15 @@ jobs:
         run: |
           python3 - <<'PY'
           t = open('build.log', errors='replace').read() if __import__('os').path.exists('build.log') else ''
-          keys = ('e: ', 'error:', 'What went wrong', 'Execution failed')
+          keys = ('e: ', 'error:', 'Error', 'What went wrong', 'Execution failed', 'C/C++:', 'NDK', 'CMake')
           lines = [l for l in t.splitlines() if any(k in l for k in keys)]
-          print('::error title=Build errors::' + '%0A'.join(l[:300] for l in lines[:40]))
+          print('::error title=Build errors::' + '%0A'.join(l[:300] for l in lines[:60]))
           PY
+          # CMake writes its own logs next to the native build.
+          for f in $(find app/.cxx -name 'CMakeConfigureLog.yaml' -o -name 'configure_stderr.txt' -o -name 'CMakeError.log' 2>/dev/null); do
+            echo "::group::$f"; tail -n 80 "$f"; echo "::endgroup::"
+            echo "::error title=$(basename "$f")::$(grep -iE 'error|fail' "$f" | head -n 15 | sed ':a;N;$!ba;s/\n/%0A/g')"
+          done
 
       - name: Stage APK with release name
         run: |
