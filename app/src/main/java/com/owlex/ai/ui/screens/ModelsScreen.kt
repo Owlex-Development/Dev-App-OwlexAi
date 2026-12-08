@@ -51,9 +51,27 @@ import com.owlex.ai.ui.theme.OwlexType
 import com.owlex.ai.ui.theme.softShadow
 import java.util.Locale
 
-/** Offline models: what each one is and can do, with download, pause/resume and export. */
+/** The Models app as its own page, opened from the Apps grid. */
 @Composable
 fun ModelsScreen(onBack: () -> Unit) {
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(OwlexColors.Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+    ) {
+        ScreenTopBar("Models", onBack)
+        ModelsContent()
+    }
+}
+
+/**
+ * Offline models: what each one is and can do, with download, pause/resume and export.
+ * Shown by [ModelsScreen], and inside the main screen when Models is pinned to the tab bar.
+ */
+@Composable
+fun ModelsContent() {
     val context = LocalContext.current
     val states by ModelDownloader.states.collectAsState()
     var exporting by remember { mutableStateOf<OfflineModel?>(null) }
@@ -74,14 +92,7 @@ fun ModelsScreen(onBack: () -> Unit) {
         }
     }
 
-    Column(
-        Modifier
-            .fillMaxSize()
-            .background(OwlexColors.Background)
-            .statusBarsPadding()
-            .navigationBarsPadding()
-    ) {
-        ScreenTopBar("Models", onBack)
+    Column(Modifier.fillMaxSize()) {
         LazyColumn(
             Modifier.fillMaxSize().edgeFade(),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(

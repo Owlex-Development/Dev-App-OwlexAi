@@ -18,6 +18,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import com.owlex.ai.ui.screens.ChatMessage
 import com.owlex.ai.ui.screens.DesignSystemScreen
@@ -69,44 +70,53 @@ class MainActivity : ComponentActivity() {
                 val messages = remember { mutableStateListOf<ChatMessage>() }
                 val updateState by UpdateManager.state.collectAsState()
 
+                // Keeps each screen's state (the tab you were on, scroll positions) while
+                // another screen is on top, so back returns to exactly where you were.
+                val saved = rememberSaveableStateHolder()
+
                 fun open(screen: Screen) { stack = stack + screen }
-                fun back() { stack = stack.dropLast(1) }
+                fun back() {
+                    saved.removeState(stack.last().name)
+                    stack = stack.dropLast(1)
+                }
 
                 if (stack.size > 1) BackHandler { back() }
 
-                when (stack.last()) {
-                    Screen.Main -> MainScreen(
-                        messages = messages,
-                        updateState = updateState,
-                        onInstallUpdate = ::installUpdate,
-                        onOpenSettings = { open(Screen.Settings) },
-                        onOpenDesignSystem = { open(Screen.DesignSystem) },
-                        onOpenLog = { open(Screen.Log) },
-                        onCheckUpdates = { UpdateManager.checkAndDownload() },
-                        onOpenModels = { open(Screen.Models) }
-                    )
-                    Screen.Models -> ModelsScreen(onBack = ::back)
-                    Screen.Settings -> SettingsScreen(
-                        themeMode = themeMode,
-                        onThemeModeChange = {
-                            themeMode = it
-                            Settings.setThemeMode(this, it)
-                        },
-                        versionName = versionName,
-                        updateState = updateState,
-                        onCheckUpdates = { UpdateManager.checkAndDownload() },
-                        onInstallUpdate = ::installUpdate,
-                        onBack = ::back
-                    )
-                    Screen.DesignSystem -> DesignSystemScreen(
-                        versionName = versionName,
-                        updateState = updateState,
-                        onCheckUpdates = { UpdateManager.checkAndDownload() },
-                        onInstallUpdate = ::installUpdate,
-                        onOpenLog = { open(Screen.Log) },
-                        onBack = ::back
-                    )
-                    Screen.Log -> LogScreen(onBack = ::back)
+                saved.SaveableStateProvider(stack.last().name) {
+                    when (stack.last()) {
+                        Screen.Main -> MainScreen(
+                            messages = messages,
+                            updateState = updateState,
+                            onInstallUpdate = ::installUpdate,
+                            onOpenSettings = { open(Screen.Settings) },
+                            onOpenDesignSystem = { open(Screen.DesignSystem) },
+                            onOpenLog = { open(Screen.Log) },
+                            onCheckUpdates = { UpdateManager.checkAndDownload() },
+                            onOpenModels = { open(Screen.Models) }
+                        )
+                        Screen.Models -> ModelsScreen(onBack = ::back)
+                        Screen.Settings -> SettingsScreen(
+                            themeMode = themeMode,
+                            onThemeModeChange = {
+                                themeMode = it
+                                Settings.setThemeMode(this, it)
+                            },
+                            versionName = versionName,
+                            updateState = updateState,
+                            onCheckUpdates = { UpdateManager.checkAndDownload() },
+                            onInstallUpdate = ::installUpdate,
+                            onBack = ::back
+                        )
+                        Screen.DesignSystem -> DesignSystemScreen(
+                            versionName = versionName,
+                            updateState = updateState,
+                            onCheckUpdates = { UpdateManager.checkAndDownload() },
+                            onInstallUpdate = ::installUpdate,
+                            onOpenLog = { open(Screen.Log) },
+                            onBack = ::back
+                        )
+                        Screen.Log -> LogScreen(onBack = ::back)
+                    }
                 }
             }
         }

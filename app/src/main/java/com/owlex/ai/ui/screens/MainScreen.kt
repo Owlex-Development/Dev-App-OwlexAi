@@ -1,6 +1,11 @@
 package com.owlex.ai.ui.screens
 
 import android.widget.Toast
+import androidx.compose.runtime.toMutableStateList
+import androidx.compose.runtime.saveable.listSaver
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.RepeatMode
@@ -115,7 +120,6 @@ fun MainScreen(
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
     val context = LocalContext.current
-    val page = Tab.entries[pager.currentPage]
     val keyboardOpen = WindowInsets.isImeVisible
 
     // The apps' order and the one pinned to the tab bar, both saved.
@@ -124,7 +128,28 @@ fun MainScreen(
     val apps = order.mapNotNull { id -> APPS.firstOrNull { it.id == id } }
     val pinned = APPS.firstOrNull { it.id == pinnedId }
 
-    fun goTo(tab: Tab) = scope.launch { pager.animateScrollToPage(tab.ordinal) }
+    // The pinned app opens as a tab of its own: it replaces the pages, the tab bar stays.
+    var pinnedOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(pinned) { if (pinned == null) pinnedOpen = false }
+    val page = Tab.entries[pager.currentPage]
+
+    // Where back goes: the tabs visited before this one, newest last.
+    val history = rememberSaveable(saver = listSaver(save = { it.toList() }, restore = { it.toMutableStateList() })) {
+        mutableStateListOf<Int>()
+    }
+    val current = if (pinnedOpen) PINNED_TAB else pager.settledPage
+    var last by rememberSaveable { mutableIntStateOf(current) }
+    var goingBack by remember { mutableStateOf(false) }
+    LaunchedEffect(current) {
+        if (current != last && !goingBack) history += last
+        goingBack = false
+        last = current
+    }
+
+    fun goTo(tab: Tab) {
+        pinnedOpen = false
+        scope.launch { pager.animateScrollToPage(tab.ordinal) }
+    }
     fun open(app: AppEntry) {
         if (app.id == "models") onOpenModels()
         else Toast.makeText(context, "${app.name} is coming soon", Toast.LENGTH_SHORT).show()
@@ -138,8 +163,19 @@ fun MainScreen(
         Settings.setPinnedApp(context, pinnedId)
     }
 
+    BackHandler(enabled = history.isNotEmpty()) {
+        goingBack = true
+        val previous = history.removeAt(history.lastIndex)
+        if (previous == PINNED_TAB && pinned != null) {
+            pinnedOpen = true
+        } else {
+            pinnedOpen = false
+            scope.launch { pager.animateScrollToPage(previous.coerceIn(0, Tab.entries.lastIndex)) }
+        }
+    }
+
     // Leaving the chat closes the keyboard.
-    LaunchedEffect(page) { if (page != Tab.Assistant) focus.clearFocus() }
+    LaunchedEffect(page, pinnedOpen) { if (page != Tab.Assistant || pinnedOpen) focus.clearFocus() }
 
     Column(
         Modifier
@@ -150,36 +186,70 @@ fun MainScreen(
             .imePadding()
     ) {
         TopBar(
-            page = page,
+            title = if (pinnedOpen && pinned != null) pinned.name else page.title,
+            settingsOnRight = pinnedOpen || page == Tab.Apps,
             onOpenDesignSystem = onOpenDesignSystem,
             onOpenLog = onOpenLog,
             onCheckUpdates = onCheckUpdates,
             onSettings = onOpenSettings
         )
 
-        HorizontalPager(
-            state = pager,
-            modifier = Modifier.weight(1f).fillMaxWidth(),
-            beyondViewportPageCount = 1
-        ) { index ->
-            when (Tab.entries[index]) {
-                Tab.Home -> HomePage(updateState, onInstallUpdate, onStartChat = { goTo(Tab.Assistant) })
-                Tab.Assistant -> ChatPage(messages)
-                Tab.Apps -> AppsPage(apps, pinnedId, ::open, ::moveFirst, ::togglePin)
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            HorizontalPager(
+                state = pager,
+                modifier = Modifier.fillMaxSize(),
+                beyondViewportPageCount = 1
+            ) { index ->
+                when (Tab.entries[index]) {
+                    Tab.Home -> HomePage(updateState, onInstallUpdate, onStartChat = { goTo(Tab.Assistant) })
+                    Tab.Assistant -> ChatPage(messages)
+                    Tab.Apps -> AppsPage(apps, pinnedId, ::open, ::moveFirst, ::togglePin)
+                }
+            }
+            if (pinnedOpen && pinned != null) {
+                Box(Modifier.fillMaxSize().background(OwlexColors.Background)) {
+                    AppContent(pinned)
+                }
             }
         }
 
+        // The tab bar hides for the keyboard only; with an app pinned it is always there.
         AnimatedVisibility(
             visible = !keyboardOpen,
             enter = expandVertically() + fadeIn(),
             exit = shrinkVertically() + fadeOut()
         ) {
             TabBar(
-                page, { goTo(it) }, Modifier.padding(horizontal = OwlexSpace.lg),
+                selected = if (pinnedOpen) null else page,
+                onSelect = { goTo(it) },
+                modifier = Modifier.padding(horizontal = OwlexSpace.lg),
                 pinned = pinned?.icon,
                 pinnedDescription = pinned?.name,
-                onPinned = { pinned?.let(::open) }
+                pinnedSelected = pinnedOpen,
+                onPinned = { pinnedOpen = true },
+                onPinnedUnpin = { pinned?.let(::togglePin) }
             )
+        }
+    }
+}
+
+/** History entry for the pinned app's tab (the pager's pages are 0, 1, 2). */
+private const val PINNED_TAB = -1
+
+private val Tab.title: String
+    get() = when (this) {
+        Tab.Home -> "Home"
+        Tab.Assistant -> "Chat"
+        Tab.Apps -> "Apps"
+    }
+
+/** An app's own page, shown inside the main screen when it is opened from the tab bar. */
+@Composable
+private fun AppContent(app: AppEntry) {
+    when (app.id) {
+        "models" -> ModelsContent()
+        else -> Column(Modifier.fillMaxSize(), verticalArrangement = Arrangement.Center) {
+            HintText("${app.name} is coming soon")
         }
     }
 }
@@ -187,7 +257,8 @@ fun MainScreen(
 /** Menu on the left, the page's title in the middle; voice on Home and Chat, settings on Apps. */
 @Composable
 private fun TopBar(
-    page: Tab,
+    title: String,
+    settingsOnRight: Boolean,
     onOpenDesignSystem: () -> Unit,
     onOpenLog: () -> Unit,
     onCheckUpdates: () -> Unit,
@@ -213,17 +284,13 @@ private fun TopBar(
             }
         }
         AnimatedContent(
-            targetState = page,
+            targetState = title,
             modifier = Modifier.weight(1f),
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "title"
         ) { shown ->
             Text(
-                when (shown) {
-                    Tab.Home -> "Home"
-                    Tab.Assistant -> "Chat"
-                    Tab.Apps -> "Apps"
-                },
+                shown,
                 Modifier.fillMaxWidth(),
                 style = OwlexType.TopTitle,
                 color = OwlexColors.TextPrimary,
@@ -231,7 +298,7 @@ private fun TopBar(
             )
         }
         AnimatedContent(
-            targetState = page == Tab.Apps,
+            targetState = settingsOnRight,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
             label = "topRight"
         ) { onApps ->

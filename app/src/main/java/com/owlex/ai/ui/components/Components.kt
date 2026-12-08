@@ -56,6 +56,14 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.PopupProperties
+import androidx.compose.ui.window.PopupPositionProvider
+import androidx.compose.ui.window.Popup
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.IntRect
+import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.sp
 import com.owlex.ai.ui.theme.OwlexColors
 import com.owlex.ai.ui.theme.Iconsax
@@ -584,17 +592,23 @@ enum class Tab { Home, Assistant, Apps }
 
 /**
  * Three tabs; the selected one sits in a grey pill and uses its filled icon. A [pinned]
- * app, when there is one, sits after them as a shortcut.
+ * app, when there is one, sits after them as a tab of its own; holding it offers to send
+ * it back to the Apps page.
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun TabBar(
-    selected: Tab,
+    selected: Tab?,
     onSelect: (Tab) -> Unit,
     modifier: Modifier = Modifier,
     pinned: ImageVector? = null,
     pinnedDescription: String? = null,
-    onPinned: () -> Unit = {}
+    pinnedSelected: Boolean = false,
+    onPinned: () -> Unit = {},
+    onPinnedUnpin: () -> Unit = {}
 ) {
+    val haptics = LocalHapticFeedback.current
+    var pinnedMenu by remember { mutableStateOf(false) }
     Row(
         modifier.fillMaxWidth().height(OwlexSize.TabBarHeight),
         horizontalArrangement = Arrangement.spacedBy(OwlexSpace.lg, Alignment.CenterHorizontally),
@@ -629,12 +643,54 @@ fun TabBar(
                 Modifier
                     .size(OwlexSize.TabPillWidth, OwlexSize.TabPillHeight)
                     .clip(OwlexRadius.PillShape)
-                    .clickable(onClick = onPinned),
+                    .background(if (pinnedSelected) OwlexColors.FillSelected else Color.Transparent)
+                    .combinedClickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onPinned,
+                        onLongClick = {
+                            haptics.performHapticFeedback(HapticFeedbackType.LongPress)
+                            pinnedMenu = true
+                        }
+                    ),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(pinned, pinnedDescription, Modifier.size(OwlexSize.TabIcon), tint = OwlexColors.IconMuted)
+                Icon(
+                    pinned, pinnedDescription, Modifier.size(OwlexSize.TabIcon),
+                    tint = if (pinnedSelected) OwlexColors.Icon else OwlexColors.IconMuted
+                )
+                if (pinnedMenu) {
+                    Popup(
+                        popupPositionProvider = AboveAnchor(with(LocalDensity.current) { OwlexSpace.xs.roundToPx() }),
+                        onDismissRequest = { pinnedMenu = false },
+                        properties = PopupProperties(focusable = true)
+                    ) {
+                        ContextMenu(
+                            items = listOf(Iconsax.Apps to "Return to Apps"),
+                            onSelect = {
+                                pinnedMenu = false
+                                onPinnedUnpin()
+                            }
+                        )
+                    }
+                }
             }
         }
+    }
+}
+
+/** Places a popup just above its anchor, centered on it and kept on screen. */
+private class AboveAnchor(private val gap: Int) : PopupPositionProvider {
+    override fun calculatePosition(
+        anchorBounds: IntRect,
+        windowSize: IntSize,
+        layoutDirection: LayoutDirection,
+        popupContentSize: IntSize
+    ): IntOffset {
+        val x = (anchorBounds.center.x - popupContentSize.width / 2)
+            .coerceIn(0, (windowSize.width - popupContentSize.width).coerceAtLeast(0))
+        val y = (anchorBounds.top - popupContentSize.height - gap).coerceAtLeast(0)
+        return IntOffset(x, y)
     }
 }
 
