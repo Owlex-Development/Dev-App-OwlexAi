@@ -32,7 +32,9 @@ The APK is written to `app/build/outputs/apk/debug/`.
 ## Release
 
 Every push to `main` builds a signed APK and publishes the GitHub release `v1.0.<run number>`.
-The release workflow needs these repository secrets:
-`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
 
-Keep the keystore safe: updates only install over a copy signed with the same key.
+Signing: when these repository secrets are set, the release is signed with that private key:
+`ANDROID_KEYSTORE_BASE64`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, `ANDROID_KEY_PASSWORD`.
+Without them it is signed with the public key in `app/public-release.keystore`. Anyone can
+read that key, so moving to a private key is recommended; doing so later means installed
+copies must be reinstalled once, because updates only install over the same key.

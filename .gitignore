@@ -37,3 +37,6 @@ branch_structure.json
 
 # macOS
 .DS_Store
+
+# Public fallback signing key (used when the release secrets are not set)
+!app/public-release.keystore

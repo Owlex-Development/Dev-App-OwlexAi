@@ -25,7 +25,7 @@ jobs:
   release:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
 
       - name: Resolve version
         id: version
@@ -43,12 +43,12 @@ jobs:
           sed -i -E "s/(versionCode\s*=\s*)[0-9]+/\1${{ steps.version.outputs.versionCode }}/" app/build.gradle.kts
           grep -E 'versionName|versionCode' app/build.gradle.kts
 
-      - uses: actions/setup-java@v4
+      - uses: actions/setup-java@v5
         with:
           distribution: temurin
           java-version: '17'
 
-      - uses: gradle/actions/setup-gradle@v3
+      - uses: gradle/actions/setup-gradle@v4
 
       - name: Prepare signing keystore
         env:
@@ -59,21 +59,27 @@ jobs:
         run: |
           set -euo pipefail
           umask 077
-          # A release signed with the wrong key can never be updated in place, so a missing
-          # secret stops the release instead of publishing one.
-          for name in KEYSTORE_BASE64 STORE_PASSWORD KEY_ALIAS KEY_PASSWORD; do
-            if [ -z "${!name:-}" ]; then
-              echo "::error title=Signing secret missing::Add the repository secret for ${name} (ANDROID_KEYSTORE_BASE64, ANDROID_KEYSTORE_PASSWORD, ANDROID_KEY_ALIAS, ANDROID_KEY_PASSWORD)."
-              exit 1
-            fi
-          done
-          echo "$KEYSTORE_BASE64" | base64 -d > app/owlexai-release.keystore
-          cat > keystore.properties <<EOP
+          if [ -n "${KEYSTORE_BASE64:-}" ] && [ -n "${STORE_PASSWORD:-}" ] && [ -n "${KEY_ALIAS:-}" ] && [ -n "${KEY_PASSWORD:-}" ]; then
+            echo "Signing with the private key from repository secrets"
+            echo "$KEYSTORE_BASE64" | base64 -d > app/owlexai-release.keystore
+            cat > keystore.properties <<EOP
           storeFile=owlexai-release.keystore
           storePassword=${STORE_PASSWORD}
           keyAlias=${KEY_ALIAS}
           keyPassword=${KEY_PASSWORD}
           EOP
+          else
+            # No secrets: sign with the public key committed in the repo, so every release
+            # still shares one key and updates install over each other. Anyone can read this
+            # key; switching to a private one later means reinstalling the app once.
+            echo "::warning title=Public signing key::Release secrets are not set; signing with app/public-release.keystore"
+            cat > keystore.properties <<EOP
+          storeFile=public-release.keystore
+          storePassword=owlexai-public
+          keyAlias=owlexai
+          keyPassword=owlexai-public
+          EOP
+          fi
 
       - name: Unit tests and release build
         run: |
