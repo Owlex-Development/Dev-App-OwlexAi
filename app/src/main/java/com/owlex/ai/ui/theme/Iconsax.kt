@@ -333,6 +333,57 @@ object Iconsax {
         )
     }
 
+    /** iconsax linear `message-question` */
+    val Question: ImageVector by lazy {
+        icon(
+            "Question",
+            p("M17 18.43h-4l-4.45 2.96A.997.997 0 0 1 7 20.56v-2.13c-3 0-5-2-5-5v-6c0-3 2-5 5-5h10c3 0 5 2 5 5v6c0 3-2 5-5 5Z", stroke = true, round = true),
+            p("M12 11.36v-.21c0-.68.42-1.04.84-1.33.41-.28.82-.64.82-1.3 0-.92-.74-1.66-1.66-1.66-.92 0-1.66.74-1.66 1.66M11.995 13.75h.01", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax bold `stop` */
+    val StopBold: ImageVector by lazy {
+        icon(
+            "StopBold",
+            p("m20.36 7.78-15.82 9.5c-.61.37-1.43 0-1.51-.71-.02-.19-.03-.38-.03-.57V8c0-3 2-5 5-5h8c3 0 4.23 1.54 4.81 3.65.12.44-.07.9-.45 1.13ZM21 11.09V16c0 3-2 5-5 5H8c-.92 0-1.79-.25-2.53-.69-.64-.37-.6-1.31.03-1.69l13.98-8.39c.67-.4 1.52.08 1.52.86Z", fill = true)
+        )
+    }
+
+    /** iconsax linear `message-text` */
+    val MessageText: ImageVector by lazy {
+        icon(
+            "MessageText",
+            p("M16 2H8C4 2 2 4 2 8v13c0 .55.45 1 1 1h13c4 0 6-2 6-6V8c0-4-2-6-6-6Z", stroke = true, round = true),
+            p("M7 9.5h10M7 14.5h7", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `ram` */
+    val Ram: ImageVector by lazy {
+        icon(
+            "Ram",
+            p("M3.5 7v10c0 3 1.47 5 5 5h7c3.47 0 5-2 5-5v-1.17c0-.53-.21-1.04-.59-1.41l-.83-.83c-.38-.38-.59-.88-.59-1.41V10c0-.55.45-1 1-1s1-.45 1-1V7c0-3-1.53-5-5-5h-7C4.97 2 3.5 4 3.5 7Z", stroke = true, round = true),
+            p("M7.99 21.97 7.98 19c0-1.11.89-2 2-2h4.01c1.1 0 1.99.89 2 1.99l.03 2.99M13.97 7.78h-6", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `driver` */
+    val Driver: ImageVector by lazy {
+        icon(
+            "Driver",
+            p("M19.32 10H4.69c-1.48 0-2.68-1.21-2.68-2.68V4.69c0-1.48 1.21-2.68 2.68-2.68h14.63C20.8 2.01 22 3.22 22 4.69v2.63C22 8.79 20.79 10 19.32 10ZM19.32 22H4.69c-1.48 0-2.68-1.21-2.68-2.68v-2.63c0-1.48 1.21-2.68 2.68-2.68h14.63c1.48 0 2.68 1.21 2.68 2.68v2.63c0 1.47-1.21 2.68-2.68 2.68ZM6 5v2M10 5v2M6 17v2M10 17v2M14 6h4M14 18h4", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `lamp-on` */
+    val Lamp: ImageVector by lazy {
+        icon(
+            "Lamp",
+            p("M8.3 18.04v-1.16C6 15.49 4.11 12.78 4.11 9.9c0-4.95 4.55-8.83 9.69-7.71 2.26.5 4.24 2 5.27 4.07 2.09 4.2-.11 8.66-3.34 10.61v1.16c0 .29.11.96-.96.96H9.26c-1.1.01-.96-.42-.96-.95ZM8.5 22c2.29-.65 4.71-.65 7 0", stroke = true, round = true)
+        )
+    }
+
     /** iconsax linear `document-text` */
     val Document: ImageVector by lazy {
         icon(

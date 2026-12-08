@@ -43,6 +43,7 @@ import com.owlex.ai.ui.components.PrimaryButton
 import com.owlex.ai.ui.components.ScreenTopBar
 import com.owlex.ai.ui.components.SecondaryButton
 import com.owlex.ai.ui.components.edgeFade
+import com.owlex.ai.ui.theme.Iconsax
 import com.owlex.ai.ui.theme.OwlexColors
 import com.owlex.ai.ui.theme.OwlexRadius
 import com.owlex.ai.ui.theme.OwlexSize
@@ -53,7 +54,7 @@ import java.util.Locale
 
 /** The Models app as its own page, opened from the Apps grid. */
 @Composable
-fun ModelsScreen(onBack: () -> Unit) {
+fun ModelsScreen(onBack: () -> Unit, onHelp: () -> Unit) {
     Column(
         Modifier
             .fillMaxSize()
@@ -61,7 +62,7 @@ fun ModelsScreen(onBack: () -> Unit) {
             .statusBarsPadding()
             .navigationBarsPadding()
     ) {
-        ScreenTopBar("Models", onBack)
+        ScreenTopBar("Models", onBack, action = Iconsax.Question, actionDescription = "About models", onAction = onHelp)
         ModelsContent()
     }
 }

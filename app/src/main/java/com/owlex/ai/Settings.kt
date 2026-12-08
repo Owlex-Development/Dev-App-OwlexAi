@@ -9,6 +9,7 @@ object Settings {
     private const val KEY_THEME = "theme"
     private const val KEY_APP_ORDER = "app_order"
     private const val KEY_PINNED_APP = "pinned_app"
+    private const val KEY_CHAT_MODEL = "chat_model"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -32,6 +33,12 @@ object Settings {
 
     fun setAppOrder(context: Context, order: List<String>) {
         prefs(context).edit().putString(KEY_APP_ORDER, order.joinToString(",")).apply()
+    }
+
+    fun chatModel(context: Context): String? = prefs(context).getString(KEY_CHAT_MODEL, null)
+
+    fun setChatModel(context: Context, id: String?) {
+        prefs(context).edit().putString(KEY_CHAT_MODEL, id).apply()
     }
 
     fun pinnedApp(context: Context): String? = prefs(context).getString(KEY_PINNED_APP, null)

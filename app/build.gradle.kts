@@ -35,6 +35,33 @@ android {
         // release workflow from the LOG_UPLOAD_TOKEN secret; empty means uploading is off.
         val logToken = System.getenv("OWLEX_LOG_TOKEN").orEmpty()
         buildConfigField("String", "LOG_TOKEN", "\"$logToken\"")
+
+        // On-device models run through llama.cpp (src/main/cpp). Phones only: arm64.
+        ndk {
+            abiFilters += listOf("arm64-v8a")
+        }
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared")
+            }
+        }
+    }
+
+    ndkVersion = "30.0.16248370"
+
+    externalNativeBuild {
+        cmake {
+            path("src/main/cpp/CMakeLists.txt")
+            version = "3.31.6"
+        }
+    }
+
+    packaging {
+        jniLibs {
+            // llama.cpp loads its CPU backends from the native library folder at run time,
+            // so the libraries must be extracted there rather than read from the APK.
+            useLegacyPackaging = true
+        }
     }
 
     signingConfigs {

@@ -461,6 +461,9 @@ fun Composer(
     onSend: () -> Unit,
     modifier: Modifier = Modifier,
     placeholder: String = "How can I help you today?",
+    busy: Boolean = false,
+    onStop: () -> Unit = {},
+    onManageModels: (() -> Unit)? = null,
     onAttach: () -> Unit = {},
     onMic: () -> Unit = {},
     onVoice: () -> Unit = {}
@@ -524,6 +527,13 @@ fun Composer(
                             onClick = { modelMenu = false; onModelChange(option) }
                         )
                     }
+                    if (onManageModels != null) {
+                        DropdownMenuItem(
+                            text = { Text("Manage models…", style = OwlexType.Body, color = OwlexColors.TextSecondary) },
+                            leadingIcon = { Icon(Iconsax.Cpu, null, Modifier.size(18.dp), tint = OwlexColors.TextSecondary) },
+                            onClick = { modelMenu = false; onManageModels() }
+                        )
+                    }
                 }
             }
             ComposerIcon(Iconsax.Microphone, "Dictate", onMic)
@@ -533,12 +543,12 @@ fun Composer(
                     .size(OwlexSize.ComposerAction)
                     .clip(CircleShape)
                     .background(OwlexColors.Primary)
-                    .clickable { if (canSend) onSend() else onVoice() },
+                    .clickable { if (busy) onStop() else if (canSend) onSend() else onVoice() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    if (canSend) Iconsax.ArrowUp else Iconsax.Sound,
-                    if (canSend) "Send" else "Voice mode",
+                    when { busy -> Iconsax.StopBold; canSend -> Iconsax.ArrowUp; else -> Iconsax.Sound },
+                    when { busy -> "Stop"; canSend -> "Send"; else -> "Voice mode" },
                     Modifier.size(18.dp),
                     tint = OwlexColors.OnPrimary
                 )
