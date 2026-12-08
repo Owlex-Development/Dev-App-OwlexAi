@@ -36,10 +36,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.style.TextAlign
 import com.owlex.ai.AppLog
 import com.owlex.ai.ui.components.PrimaryButton
-import com.owlex.ai.ui.components.RoundIconButton
+import com.owlex.ai.ui.components.ScreenTopBar
 import com.owlex.ai.ui.components.SecondaryButton
+import com.owlex.ai.ui.components.edgeFade
 import com.owlex.ai.ui.theme.OwlexColors
-import com.owlex.ai.ui.theme.OwlexIcons
 import com.owlex.ai.ui.theme.OwlexRadius
 import com.owlex.ai.ui.theme.OwlexSize
 import com.owlex.ai.ui.theme.OwlexSpace
@@ -101,16 +101,11 @@ fun LogScreen(onBack: () -> Unit) {
             .background(OwlexColors.Background)
             .statusBarsPadding()
             .navigationBarsPadding()
-            .padding(horizontal = OwlexSpace.md)
     ) {
-        Row(Modifier.fillMaxWidth().padding(vertical = OwlexSpace.xs), verticalAlignment = Alignment.CenterVertically) {
-            RoundIconButton(OwlexIcons.Back, "Back", onClick = onBack)
-            Text("Log", Modifier.weight(1f), style = OwlexType.CardTitle, color = OwlexColors.TextPrimary, textAlign = TextAlign.Center)
-            Box(Modifier.size(OwlexSize.RoundButton))
-        }
+        ScreenTopBar("Log", onBack)
 
         Row(
-            Modifier.fillMaxWidth().padding(vertical = OwlexSpace.xs),
+            Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs),
             horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
         ) {
             PrimaryButton("Copy all", onClick = { copyAll() }, modifier = Modifier.weight(1f), enabled = !loading)
@@ -132,15 +127,15 @@ fun LogScreen(onBack: () -> Unit) {
             Modifier
                 .weight(1f)
                 .fillMaxWidth()
-                .padding(bottom = OwlexSpace.md)
+                .padding(start = OwlexSpace.md, end = OwlexSpace.md, bottom = OwlexSpace.md)
                 .clip(OwlexRadius.CardShape)
                 .background(OwlexColors.Surface)
                 .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.CardShape)
         ) {
-            SelectionContainer(Modifier.verticalScroll(scroll)) {
+            SelectionContainer(Modifier.edgeFade(OwlexSpace.md, OwlexSpace.md).verticalScroll(scroll)) {
                 Text(
                     shown,
-                    Modifier.padding(OwlexSpace.sm),
+                    Modifier.padding(horizontal = OwlexSpace.sm, vertical = OwlexSpace.md),
                     style = OwlexType.Mono,
                     color = OwlexColors.TextPrimary
                 )

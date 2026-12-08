@@ -20,8 +20,6 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
@@ -35,7 +33,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -49,14 +46,16 @@ import com.owlex.ai.ui.components.NoticeCard
 import com.owlex.ai.ui.components.PrimaryButton
 import com.owlex.ai.ui.components.PromptBar
 import com.owlex.ai.ui.components.RoundIconButton
+import com.owlex.ai.ui.components.ScreenTopBar
 import com.owlex.ai.ui.components.SearchBar
 import com.owlex.ai.ui.components.SecondaryButton
 import com.owlex.ai.ui.components.SpeechBubble
 import com.owlex.ai.ui.components.Tab
 import com.owlex.ai.ui.components.TabBar
+import com.owlex.ai.ui.components.edgeFade
 import com.owlex.ai.ui.components.skyBackground
 import com.owlex.ai.ui.theme.OwlexColors
-import com.owlex.ai.ui.theme.OwlexIcons
+import com.owlex.ai.ui.theme.Iconsax
 import com.owlex.ai.ui.theme.OwlexRadius
 import com.owlex.ai.ui.theme.OwlexSize
 import com.owlex.ai.ui.theme.OwlexSpace
@@ -64,7 +63,7 @@ import com.owlex.ai.ui.theme.OwlexType
 import com.owlex.ai.ui.theme.softShadow
 import com.owlex.ai.update.UpdateManager
 
-/** The one page of the app for now: every token and component, live. */
+/** Hidden page, opened from the chat menu: every token and component, live. */
 @Composable
 fun DesignSystemScreen(
     versionName: String,
@@ -73,54 +72,26 @@ fun DesignSystemScreen(
     onAutoInstallChange: (Boolean) -> Unit,
     onCheckUpdates: () -> Unit,
     onInstallUpdate: () -> Unit,
-    onOpenLog: () -> Unit
+    onOpenLog: () -> Unit,
+    onBack: () -> Unit
 ) {
-    var menuOpen by remember { mutableStateOf(false) }
-
     Column(
         Modifier
             .fillMaxSize()
             .background(OwlexColors.Background)
             .statusBarsPadding()
     ) {
-        // Top bar: the two round corner buttons, as on the home screen.
-        Row(
-            Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box {
-                RoundIconButton(OwlexIcons.Menu, "Menu", onClick = { menuOpen = true })
-                DropdownMenu(
-                    expanded = menuOpen,
-                    onDismissRequest = { menuOpen = false },
-                    containerColor = OwlexColors.Surface,
-                    shape = RoundedCornerShape(18.dp)
-                ) {
-                    MenuRow("Log", OwlexIcons.Log) { menuOpen = false; onOpenLog() }
-                    MenuRow("Check for updates", OwlexIcons.Download) { menuOpen = false; onCheckUpdates() }
-                }
-            }
-            Text(
-                "Design System",
-                Modifier.weight(1f),
-                style = OwlexType.CardTitle,
-                color = OwlexColors.TextPrimary,
-                textAlign = TextAlign.Center
-            )
-            RoundIconButton(OwlexIcons.Voice, "Voice", onClick = {})
-        }
+        ScreenTopBar("Design System", onBack)
 
         Column(
             Modifier
                 .fillMaxSize()
+                .edgeFade()
                 .verticalScroll(rememberScrollState())
                 .navigationBarsPadding()
                 .padding(horizontal = OwlexSpace.lg)
-                .padding(bottom = OwlexSpace.xxxl)
+                .padding(top = OwlexSize.EdgeFade - OwlexSpace.md, bottom = OwlexSpace.xxxl)
         ) {
-            UpdateBanner(updateState, onInstallUpdate)
-
-            Spacer(Modifier.height(OwlexSpace.lg))
             Text("Owlex", style = OwlexType.Display, color = OwlexColors.TextPrimary)
             Text("Design system · v$versionName", style = OwlexType.Body, color = OwlexColors.TextTertiary)
 
@@ -137,15 +108,6 @@ fun DesignSystemScreen(
             }
         }
     }
-}
-
-@Composable
-private fun MenuRow(text: String, icon: ImageVector, onClick: () -> Unit) {
-    DropdownMenuItem(
-        text = { Text(text, style = OwlexType.Body, color = OwlexColors.TextPrimary) },
-        leadingIcon = { Icon(icon, null, Modifier.size(20.dp), tint = OwlexColors.Icon) },
-        onClick = onClick
-    )
 }
 
 @Composable
@@ -290,11 +252,11 @@ private fun ButtonsSection() {
             }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(OwlexSpace.sm)) {
-            RoundIconButton(OwlexIcons.Menu, "Menu", onClick = {})
-            RoundIconButton(OwlexIcons.Voice, "Voice", onClick = {})
-            RoundIconButton(OwlexIcons.Settings, "Settings", onClick = {})
+            RoundIconButton(Iconsax.Menu, "Menu", onClick = {})
+            RoundIconButton(Iconsax.Sound, "Voice", onClick = {})
+            RoundIconButton(Iconsax.Setting, "Settings", onClick = {})
             RoundIconButton(
-                OwlexIcons.Menu, "Menu on sky", onClick = {},
+                Iconsax.Menu, "Menu on sky", onClick = {},
                 container = OwlexColors.OnSkyButton, bordered = false
             )
         }
@@ -304,14 +266,22 @@ private fun ButtonsSection() {
 @Composable
 private fun IconsSection() {
     val icons = listOf(
-        OwlexIcons.Menu, OwlexIcons.Voice, OwlexIcons.Plus, OwlexIcons.Mic, OwlexIcons.Search,
-        OwlexIcons.Home, OwlexIcons.HomeFilled, OwlexIcons.Owl, OwlexIcons.OwlFilled, OwlexIcons.Apps,
-        OwlexIcons.AppsFilled, OwlexIcons.Settings, OwlexIcons.ChevronRight, OwlexIcons.Download, OwlexIcons.Log
+        Iconsax.Menu, Iconsax.Sound, Iconsax.Add, Iconsax.Microphone, Iconsax.Search,
+        Iconsax.Home, Iconsax.HomeBold, Iconsax.Emoji, Iconsax.EmojiBold, Iconsax.Apps,
+        Iconsax.AppsBold, Iconsax.Setting, Iconsax.ArrowLeft, Iconsax.ArrowRight, Iconsax.ArrowUp,
+        Iconsax.Document, Iconsax.Import, Iconsax.Copy, Iconsax.Refresh, Iconsax.Trash,
+        Iconsax.ColorSwatch, Iconsax.MagicStar
     )
     Card {
+        Text("iconsax · linear 1.5 / bold", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
         icons.chunked(5).forEach { row ->
-            Row(Modifier.fillMaxWidth().padding(vertical = OwlexSpace.xs), horizontalArrangement = Arrangement.SpaceBetween) {
-                row.forEach { Icon(it, it.name, Modifier.size(24.dp), tint = OwlexColors.Icon) }
+            Row(Modifier.fillMaxWidth().padding(vertical = OwlexSpace.xs)) {
+                row.forEach {
+                    Box(Modifier.weight(1f), contentAlignment = Alignment.Center) {
+                        Icon(it, it.name, Modifier.size(24.dp), tint = OwlexColors.Icon)
+                    }
+                }
+                repeat(5 - row.size) { Spacer(Modifier.weight(1f)) }
             }
         }
     }
@@ -375,7 +345,7 @@ private fun OnboardingPreview() {
     Frame(OwlexColors.Surface) {
         Column(Modifier.fillMaxWidth().height(560.dp).skyBackground()) {
             RoundIconButton(
-                OwlexIcons.Menu, "Menu", onClick = {},
+                Iconsax.Menu, "Menu", onClick = {},
                 modifier = Modifier.padding(OwlexSpace.md),
                 container = OwlexColors.OnSkyButton,
                 bordered = false
@@ -455,7 +425,7 @@ private fun UpdatesSection(
     }
 }
 
-private fun describe(state: UpdateManager.State): String = when (state) {
+internal fun describe(state: UpdateManager.State): String = when (state) {
     UpdateManager.State.Idle -> "Not checked yet"
     UpdateManager.State.Checking -> "Checking for updates…"
     UpdateManager.State.UpToDate -> "You're up to date"
@@ -463,25 +433,6 @@ private fun describe(state: UpdateManager.State): String = when (state) {
     is UpdateManager.State.Ready -> "Version ${state.info.versionName} is ready to install"
     is UpdateManager.State.Installing -> "Installing ${state.version}…"
     is UpdateManager.State.Failed -> state.reason
-}
-
-/** Shown at the top of the page only while an update is on its way or waiting. */
-@Composable
-private fun UpdateBanner(state: UpdateManager.State, onInstall: () -> Unit) {
-    when (state) {
-        is UpdateManager.State.Downloading, is UpdateManager.State.Installing -> {
-            Spacer(Modifier.height(OwlexSpace.sm))
-            NoticeCard("⬇️", "Updating OwlexAi", describe(state), stacked = false)
-        }
-        is UpdateManager.State.Ready -> {
-            Spacer(Modifier.height(OwlexSpace.sm))
-            NoticeCard(
-                "🎁", "Update ready: ${state.info.versionName}", "Tap to install",
-                stacked = false, onClick = onInstall
-            )
-        }
-        else -> Unit
-    }
 }
 
 // ---------------------------------------------------------------------------------------

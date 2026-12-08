@@ -89,6 +89,8 @@ object OwlexSize {
     val Tile = 112.dp                // feature grid tiles
     val TileIcon = 26.dp
     val PrimaryButton = 52.dp        // "Continue"
+    val SendButton = 32.dp           // black circle that replaces the mic once there is text
+    val EdgeFade = 28.dp             // fog height at the top and bottom of scrolling areas
     val Hairline = 1.dp
 }
 

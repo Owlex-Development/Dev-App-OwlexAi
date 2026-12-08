@@ -20,6 +20,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.GenericShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -27,21 +29,26 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.owlex.ai.ui.theme.OwlexColors
-import com.owlex.ai.ui.theme.OwlexIcons
+import com.owlex.ai.ui.theme.Iconsax
 import com.owlex.ai.ui.theme.OwlexRadius
 import com.owlex.ai.ui.theme.OwlexSize
 import com.owlex.ai.ui.theme.OwlexSpace
@@ -77,6 +84,25 @@ fun RoundIconButton(
         contentAlignment = Alignment.Center
     ) {
         Icon(icon, contentDescription, Modifier.size(OwlexSize.RoundButtonIcon), tint = tint)
+    }
+}
+
+/** Top bar of an inner page: round back button, centered title. */
+@Composable
+fun ScreenTopBar(title: String, onBack: () -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        RoundIconButton(Iconsax.ArrowLeft, "Back", onClick = onBack)
+        Text(
+            title,
+            Modifier.weight(1f),
+            style = OwlexType.CardTitle,
+            color = OwlexColors.TextPrimary,
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.size(OwlexSize.RoundButton))
     }
 }
 
@@ -285,7 +311,10 @@ private fun lerpWhite(c: Color, t: Float) = Color(
 // Bars
 // ---------------------------------------------------------------------------------------
 
-/** The "Ask anything" pill: plus on the left, mic on the right, centered placeholder. */
+/**
+ * The "Ask anything" pill: plus on the left, mic on the right, centered placeholder.
+ * Once there is text, the mic turns into a black send button.
+ */
 @Composable
 fun PromptBar(
     value: String,
@@ -293,9 +322,13 @@ fun PromptBar(
     modifier: Modifier = Modifier,
     placeholder: String = "Ask anything",
     onPlus: () -> Unit = {},
-    onMic: () -> Unit = {}
+    onMic: () -> Unit = {},
+    onSend: () -> Unit = {}
 ) {
-    InputPill(value, onValueChange, placeholder, OwlexIcons.Plus, onPlus, OwlexIcons.Mic, onMic, modifier)
+    InputPill(
+        value, onValueChange, placeholder, Iconsax.Add, onPlus, Iconsax.Microphone, onMic, modifier,
+        onSend = onSend
+    )
 }
 
 /** The "Search" pill on the apps screen. */
@@ -307,7 +340,7 @@ fun SearchBar(
     placeholder: String = "Search",
     onMic: () -> Unit = {}
 ) {
-    InputPill(value, onValueChange, placeholder, OwlexIcons.Search, {}, OwlexIcons.Mic, onMic, modifier)
+    InputPill(value, onValueChange, placeholder, Iconsax.Search, {}, Iconsax.Microphone, onMic, modifier)
 }
 
 @Composable
@@ -319,8 +352,10 @@ private fun InputPill(
     onLeading: () -> Unit,
     trailing: ImageVector,
     onTrailing: () -> Unit,
-    modifier: Modifier
+    modifier: Modifier,
+    onSend: (() -> Unit)? = null
 ) {
+    val canSend = onSend != null && value.isNotBlank()
     Row(
         modifier
             .fillMaxWidth()
@@ -350,16 +385,62 @@ private fun InputPill(
                     textAlign = if (value.isEmpty()) TextAlign.Center else TextAlign.Start
                 ),
                 cursorBrush = SolidColor(OwlexColors.TextPrimary),
+                keyboardOptions = KeyboardOptions(imeAction = if (onSend != null) ImeAction.Send else ImeAction.Search),
+                keyboardActions = KeyboardActions(onSend = { if (canSend) onSend?.invoke() }),
                 modifier = Modifier.fillMaxWidth()
             )
         }
-        Icon(
-            trailing, null,
-            Modifier.size(OwlexSize.BarIcon).clip(CircleShape).clickable(onClick = onTrailing),
-            tint = OwlexColors.Icon
-        )
+        if (canSend) {
+            Box(
+                Modifier
+                    .size(OwlexSize.SendButton)
+                    .clip(CircleShape)
+                    .background(OwlexColors.Primary)
+                    .clickable { onSend?.invoke() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(Iconsax.ArrowUp, "Send", Modifier.size(18.dp), tint = OwlexColors.OnPrimary)
+            }
+        } else {
+            Icon(
+                trailing, null,
+                Modifier.size(OwlexSize.BarIcon).clip(CircleShape).clickable(onClick = onTrailing),
+                tint = OwlexColors.Icon
+            )
+        }
     }
 }
+
+/**
+ * The light fog at the top and bottom of a scrolling area, so content fades in and out
+ * instead of being cut by the edge. Give the scrolling content matching padding so that,
+ * at rest, nothing sits inside the fog.
+ */
+fun Modifier.edgeFade(top: Dp = OwlexSize.EdgeFade, bottom: Dp = OwlexSize.EdgeFade): Modifier = this
+    .graphicsLayer { compositingStrategy = CompositingStrategy.Offscreen }
+    .drawWithContent {
+        drawContent()
+        val t = top.toPx()
+        val b = bottom.toPx()
+        if (t > 0f) {
+            drawRect(
+                Brush.verticalGradient(0f to Color.Transparent, 1f to Color.Black, startY = 0f, endY = t),
+                size = Size(size.width, t),
+                blendMode = BlendMode.DstIn
+            )
+        }
+        if (b > 0f) {
+            drawRect(
+                Brush.verticalGradient(
+                    0f to Color.Black, 1f to Color.Transparent,
+                    startY = size.height - b, endY = size.height
+                ),
+                topLeft = Offset(0f, size.height - b),
+                size = Size(size.width, b),
+                blendMode = BlendMode.DstIn
+            )
+        }
+    }
 
 enum class Tab { Home, Assistant, Apps }
 
@@ -374,9 +455,9 @@ fun TabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier
         Tab.entries.forEach { tab ->
             val isSelected = tab == selected
             val icon = when (tab) {
-                Tab.Home -> if (isSelected) OwlexIcons.HomeFilled else OwlexIcons.Home
-                Tab.Assistant -> if (isSelected) OwlexIcons.OwlFilled else OwlexIcons.Owl
-                Tab.Apps -> if (isSelected) OwlexIcons.AppsFilled else OwlexIcons.Apps
+                Tab.Home -> if (isSelected) Iconsax.HomeBold else Iconsax.Home
+                Tab.Assistant -> if (isSelected) Iconsax.EmojiBold else Iconsax.Emoji
+                Tab.Apps -> if (isSelected) Iconsax.AppsBold else Iconsax.Apps
             }
             Box(
                 Modifier
