@@ -52,6 +52,7 @@ import com.owlex.ai.ui.components.SpeechBubble
 import com.owlex.ai.ui.components.Tab
 import com.owlex.ai.ui.components.TabBar
 import com.owlex.ai.ui.components.edgeFade
+import com.owlex.ai.ui.markdown.MarkdownView
 import com.owlex.ai.ui.components.skyBackground
 import com.owlex.ai.ui.theme.OwlexColors
 import com.owlex.ai.ui.theme.Iconsax
@@ -99,6 +100,7 @@ fun DesignSystemScreen(
             Section("Icons") { IconsSection() }
             Section("Home") { HomePreview() }
             Section("Composer") { ComposerPreview() }
+            Section("Markdown") { MarkdownView(MARKDOWN_SAMPLE) }
             Section("Apps grid") { AppsPreview() }
             Section("Onboarding") { OnboardingPreview() }
             Section("Updates") {
@@ -455,3 +457,41 @@ private fun Frame(background: Color, content: @Composable () -> Unit) {
             .border(OwlexSize.Hairline, OwlexColors.Border, shape)
     ) { content() }
 }
+
+/** Every element a reply can use, as the model would write it. */
+private val MARKDOWN_SAMPLE = """
+# Heading 1
+## Heading 2
+### Heading 3
+
+A paragraph with **bold**, *italic*, ***both***, ~~strike~~, `inline code` and a [link](https://github.com).
+
+- A bullet
+  - A nested bullet
+    - Deeper
+1. First
+2. Second
+- [x] Done
+- [ ] To do
+
+> A quote, with **emphasis**.
+
+| Model | Size | Speed |
+|:--|--:|:-:|
+| Qwen2.5 0.5B | 491 MB | Fast |
+| Phi-3.5 Mini | 2.39 GB | Slow |
+
+```kotlin
+// A comment
+fun greet(name: String): String {
+    val count = 42
+    return "Hello, ${'$'}name!"
+}
+```
+
+---
+
+نص عربي يُعرض من اليمين إلى اليسار، مع **خط عريض** وقائمة:
+- عنصر أول
+- عنصر ثاني
+""".trimIndent()

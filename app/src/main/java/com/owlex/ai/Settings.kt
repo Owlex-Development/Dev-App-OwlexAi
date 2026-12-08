@@ -10,6 +10,7 @@ object Settings {
     private const val KEY_APP_ORDER = "app_order"
     private const val KEY_PINNED_APP = "pinned_app"
     private const val KEY_CHAT_MODEL = "chat_model"
+    private const val KEY_LLM_THREADS = "llm_threads"
 
     private fun prefs(context: Context) = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
@@ -39,6 +40,13 @@ object Settings {
 
     fun setChatModel(context: Context, id: String?) {
         prefs(context).edit().putString(KEY_CHAT_MODEL, id).apply()
+    }
+
+    /** Threads for running models, picked by the speed test; 0 means not tested yet. */
+    fun llmThreads(context: Context): Int = prefs(context).getInt(KEY_LLM_THREADS, 0)
+
+    fun setLlmThreads(context: Context, threads: Int) {
+        prefs(context).edit().putInt(KEY_LLM_THREADS, threads).apply()
     }
 
     fun pinnedApp(context: Context): String? = prefs(context).getString(KEY_PINNED_APP, null)

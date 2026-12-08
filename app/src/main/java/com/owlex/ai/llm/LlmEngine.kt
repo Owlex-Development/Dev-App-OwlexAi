@@ -2,15 +2,19 @@ package com.owlex.ai.llm
 
 import android.content.Context
 import com.owlex.ai.AppLog
+import com.owlex.ai.Settings
 import com.owlex.ai.models.ModelDownloader
 import com.owlex.ai.models.OfflineModel
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.asCoroutineDispatcher
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -30,26 +34,65 @@ object LlmEngine {
 
     data class Turn(val role: String, val text: String)
 
+    /** How a reply went: tokens written, time to read the prompt, writing speed. */
+    data class ReplyStats(val tokens: Int, val promptMillis: Long, val tokensPerSecond: Double) {
+        override fun toString(): String = String.format(
+            Locale.US, "%d tokens · %.1f tokens/s · started in %.1f s", tokens, tokensPerSecond, promptMillis / 1000.0
+        )
+    }
+
+    /** One speed test measurement. */
+    data class BenchResult(val threads: Int, val promptPerSecond: Double, val genPerSecond: Double)
+
     private val thread = Executors.newSingleThreadExecutor { Thread(it, "llm") }.asCoroutineDispatcher()
     private val _status = MutableStateFlow<Status>(Status.Idle)
     val status: StateFlow<Status> = _status.asStateFlow()
 
-    private lateinit var nativeLibDir: String
+    private lateinit var app: Context
     private var nativeReady = false
     private var handle = 0L
     private var loadedId: String? = null
 
     fun init(context: Context) {
-        nativeLibDir = context.applicationInfo.nativeLibraryDir
+        app = context.applicationContext
+    }
+
+    /** Threads to run with: the speed test's pick, or the phone's fast cores. */
+    val threads: Int
+        get() = Settings.llmThreads(app).takeIf { it > 0 } ?: fastCores()
+
+    /**
+     * Cores whose top speed is close to the fastest one. Phones mix fast and slow
+     * ("efficiency") cores, and a thread on a slow core holds back all the others.
+     */
+    fun fastCores(): Int {
+        val cores = Runtime.getRuntime().availableProcessors()
+        val speeds = (0 until cores).mapNotNull { i ->
+            runCatching {
+                File("/sys/devices/system/cpu/cpu$i/cpufreq/cpuinfo_max_freq").readText().trim().toLong()
+            }.getOrNull()
+        }
+        val fast = if (speeds.size == cores) speeds.count { it >= speeds.max() * 0.8 } else cores - 2
+        return fast.coerceIn(2, 8)
+    }
+
+    private fun ensureNative() {
+        if (!nativeReady) {
+            LlamaNative.init(app.applicationInfo.nativeLibraryDir)
+            nativeReady = true
+        }
+    }
+
+    /** The CPU backend in use and the CPU features it found. */
+    suspend fun systemInfo(): String = withContext(thread) {
+        ensureNative()
+        LlamaNative.systemInfo().trim()
     }
 
     /** Loads [model] unless it is the one already loaded. Throws when it cannot. */
     suspend fun ensureLoaded(model: OfflineModel) = withContext(thread) {
         if (loadedId == model.id && handle != 0L) return@withContext
-        if (!nativeReady) {
-            LlamaNative.init(nativeLibDir)
-            nativeReady = true
-        }
+        ensureNative()
         if (handle != 0L) {
             LlamaNative.free(handle)
             handle = 0L
@@ -57,7 +100,6 @@ object LlmEngine {
         }
         _status.value = Status.Loading(model)
         val file = ModelDownloader.fileOf(model)
-        val threads = (Runtime.getRuntime().availableProcessors() - 2).coerceIn(2, 6)
         AppLog.i(TAG, "Loading ${model.id} with $threads threads")
         val started = System.currentTimeMillis()
         handle = LlamaNative.load(file.absolutePath, CONTEXT_SIZE, threads)
@@ -71,6 +113,38 @@ object LlmEngine {
     }
 
     /**
+     * Measures [model] with each thread count in [threadCounts], keeps the fastest for
+     * writing replies, and returns all the measurements. [onProgress] gets each result as
+     * it comes.
+     */
+    suspend fun speedTest(
+        model: OfflineModel,
+        threadCounts: List<Int>,
+        onProgress: (BenchResult) -> Unit
+    ): List<BenchResult> {
+        ensureLoaded(model)
+        return withContext(thread) {
+            AppLog.i(TAG, "Speed test of ${model.id}. ${LlamaNative.systemInfo().trim().replace('\n', ' ')}")
+            // A short warm-up, so the first measurement does not pay for page faults.
+            LlamaNative.benchmark(handle, 16, 4)
+            val results = threadCounts.map { n ->
+                ensureActive()
+                LlamaNative.setThreads(handle, n)
+                val speeds = LlamaNative.benchmark(handle, 64, 16)
+                BenchResult(n, speeds[0], speeds[1]).also {
+                    AppLog.i(TAG, String.format(Locale.US, "  %d threads: prompt %.1f t/s, writing %.1f t/s", n, it.promptPerSecond, it.genPerSecond))
+                    onProgress(it)
+                }
+            }
+            val best = results.maxBy { it.genPerSecond }
+            Settings.setLlmThreads(app, best.threads)
+            LlamaNative.setThreads(handle, best.threads)
+            AppLog.i(TAG, "Using ${best.threads} threads from now on")
+            results
+        }
+    }
+
+    /**
      * Writes the assistant's next reply to [turns] (the first may be "system"). [onText]
      * gets the whole reply so far, from the engine's thread. When the chat is too long for
      * the context, the oldest turns after the system prompt are dropped. Cancelling the
@@ -78,16 +152,17 @@ object LlmEngine {
      */
     suspend fun generate(
         turns: List<Turn>,
-        maxTokens: Int = 1024,
+        maxTokens: Int = 1536,
         temperature: Float = 0.7f,
         onText: (String) -> Unit
-    ): Int = withContext(thread) {
+    ): ReplyStats = withContext(thread) {
         check(handle != 0L) { "No model loaded" }
         val job = coroutineContext[Job]
         var window = turns
         while (true) {
             val bytes = ByteArrayOutputStream()
             val started = System.currentTimeMillis()
+            var firstPieceAt = 0L
             var pieces = 0
             val result = LlamaNative.generate(
                 handle,
@@ -96,6 +171,7 @@ object LlmEngine {
                 maxTokens,
                 temperature
             ) { piece ->
+                if (pieces == 0) firstPieceAt = System.currentTimeMillis()
                 bytes.write(piece)
                 pieces++
                 val all = bytes.toByteArray()
@@ -109,13 +185,16 @@ object LlmEngine {
                 window = window.take(first) + window.drop(first + 1)
                 continue
             }
-            val seconds = (System.currentTimeMillis() - started) / 1000.0
-            AppLog.i(TAG, "Reply: $pieces tokens in ${"%.1f".format(seconds)} s, result $result")
             if (result == LlamaNative.RESULT_FAILED) error("The model could not answer")
-            return@withContext result
+            val ended = System.currentTimeMillis()
+            val promptMillis = (if (pieces > 0) firstPieceAt else ended) - started
+            val writing = (ended - (if (pieces > 0) firstPieceAt else ended)) / 1000.0
+            val stats = ReplyStats(pieces, promptMillis, if (writing > 0 && pieces > 1) (pieces - 1) / writing else 0.0)
+            AppLog.i(TAG, "Reply: $stats, result $result")
+            return@withContext stats
         }
         @Suppress("UNREACHABLE_CODE")
-        LlamaNative.RESULT_FAILED
+        error("unreachable")
     }
 
     /** Length of [bytes] without a character cut in half at the end. */

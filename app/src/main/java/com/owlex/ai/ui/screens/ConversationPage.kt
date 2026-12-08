@@ -1,5 +1,15 @@
 package com.owlex.ai.ui.screens
 
+import com.owlex.ai.ui.theme.Iconsax
+import com.owlex.ai.ui.markdown.MarkdownView
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.remember
+import androidx.compose.material3.Icon
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.clickable
+import android.widget.Toast
+import android.content.ClipboardManager
+import android.content.ClipData
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -96,7 +106,7 @@ fun ConversationPage(
                     }
                 }
             } else {
-                Conversation(chat.messages)
+                Conversation(chat.messages, onRegenerate = { chat.regenerate(selected) })
             }
         }
         Composer(
@@ -120,12 +130,18 @@ fun ConversationPage(
 }
 
 @Composable
-private fun Conversation(messages: List<ChatMessage>) {
+private fun Conversation(messages: List<ChatMessage>, onRegenerate: () -> Unit) {
     val listState = rememberLazyListState()
     val lastLength = messages.lastOrNull()?.text?.length ?: 0
-    // Follow the conversation, including the reply as it grows.
+    var following by remember { mutableStateOf(true) }
+    // Follow the reply as it grows, unless the user scrolled up to read.
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) following = false
+        else if (!listState.canScrollForward) following = true
+    }
+    LaunchedEffect(messages.size) { following = true }
     LaunchedEffect(messages.size, lastLength) {
-        if (messages.isNotEmpty()) listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+        if (messages.isNotEmpty() && following) listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
     }
 
     LazyColumn(
@@ -134,11 +150,11 @@ private fun Conversation(messages: List<ChatMessage>) {
         contentPadding = PaddingValues(horizontal = OwlexSpace.lg, vertical = OwlexSize.EdgeFade),
         verticalArrangement = Arrangement.spacedBy(OwlexSpace.md)
     ) {
-        items(messages, key = { it.id }) { message ->
+        itemsIndexed(messages, key = { _, it -> it.id }) { index, message ->
             when {
                 message.fromUser -> UserBubble(message.text)
                 message.streaming && message.text.isEmpty() -> Thinking()
-                else -> AssistantText(message.text, note = message.note)
+                else -> AssistantMessage(message, isLast = index == messages.lastIndex, onRegenerate = onRegenerate)
             }
         }
     }
@@ -163,16 +179,45 @@ private fun UserBubble(text: String) {
     }
 }
 
-/** Owly's answer: plain text on the page, no bubble. Notes from the app are grey. */
+/**
+ * Owly's answer: Markdown on the page, no bubble. Once written, a row below it copies it,
+ * writes it again (last reply only) and shows the model and its speed. Notes from the app
+ * are plain grey text.
+ */
 @Composable
-private fun AssistantText(text: String, note: Boolean) {
-    SelectionContainer {
-        Text(
-            text,
-            Modifier.fillMaxWidth().padding(end = OwlexSpace.xl),
-            style = OwlexType.Body,
-            color = if (note) OwlexColors.TextTertiary else OwlexColors.TextPrimary
-        )
+private fun AssistantMessage(message: ChatMessage, isLast: Boolean, onRegenerate: () -> Unit) {
+    if (message.note) {
+        Text(message.text, Modifier.fillMaxWidth(), style = OwlexType.Body, color = OwlexColors.TextTertiary)
+        return
+    }
+    val context = LocalContext.current
+    Column(Modifier.fillMaxWidth()) {
+        SelectionContainer { MarkdownView(message.text) }
+        if (!message.streaming) {
+            Spacer(Modifier.height(OwlexSpace.xs))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                ReplyAction(Iconsax.Copy, "Copy") {
+                    context.getSystemService(ClipboardManager::class.java)
+                        .setPrimaryClip(ClipData.newPlainText("Owly", message.text))
+                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                }
+                if (isLast) ReplyAction(Iconsax.Refresh, "Write again", onRegenerate)
+                message.stats?.let {
+                    Spacer(Modifier.width(OwlexSpace.xs))
+                    Text(it, Modifier.weight(1f), style = OwlexType.Hint, color = OwlexColors.TextHint, maxLines = 2)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReplyAction(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(32.dp).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, description, Modifier.size(18.dp), tint = OwlexColors.IconMuted)
     }
 }
 

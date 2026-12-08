@@ -20,6 +20,9 @@ internal object LlamaNative {
     external fun load(path: String, contextSize: Int, threads: Int): Long
     external fun free(handle: Long)
     external fun contextSize(handle: Long): Int
+    external fun setThreads(handle: Long, threads: Int)
+    external fun systemInfo(): String
+    external fun benchmark(handle: Long, promptTokens: Int, genTokens: Int): DoubleArray
     external fun generate(
         handle: Long,
         roles: Array<String>,

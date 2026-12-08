@@ -36,11 +36,16 @@ constexpr jint RESULT_STOPPED = 1;
 constexpr jint RESULT_FAILED = -1;
 constexpr jint RESULT_TOO_LONG = -2;
 
+// Which CPU backend variant was loaded ("loaded CPU backend from …"), for the speed test.
+std::string g_backend_info;
+
 void log_callback(ggml_log_level level, const char *text, void * /*user_data*/) {
     const int priority = level == GGML_LOG_LEVEL_ERROR ? ANDROID_LOG_ERROR
                        : level == GGML_LOG_LEVEL_WARN  ? ANDROID_LOG_WARN
                        : ANDROID_LOG_DEBUG;
     __android_log_write(priority, "llama.cpp", text);
+    const std::string line(text);
+    if (line.find("loaded CPU backend") != std::string::npos) g_backend_info += line;
 }
 
 std::string to_string(JNIEnv *env, jstring value) {
@@ -131,6 +136,56 @@ extern "C" JNIEXPORT jint JNICALL
 Java_com_owlex_ai_llm_LlamaNative_contextSize(JNIEnv *, jobject, jlong handle) {
     auto *engine = reinterpret_cast<Engine *>(handle);
     return engine == nullptr ? 0 : engine->n_ctx;
+}
+
+extern "C" JNIEXPORT void JNICALL
+Java_com_owlex_ai_llm_LlamaNative_setThreads(JNIEnv *, jobject, jlong handle, jint n_threads) {
+    auto *engine = reinterpret_cast<Engine *>(handle);
+    if (engine != nullptr) llama_set_n_threads(engine->ctx, n_threads, n_threads);
+}
+
+// The CPU backend variant in use and the CPU features llama.cpp detected.
+extern "C" JNIEXPORT jstring JNICALL
+Java_com_owlex_ai_llm_LlamaNative_systemInfo(JNIEnv *env, jobject) {
+    const std::string info = g_backend_info + llama_print_system_info();
+    return env->NewStringUTF(info.c_str());
+}
+
+// Measures the loaded model: [prompt tokens/s, generated tokens/s]. Clears the context's
+// memory, so the next reply processes its prompt in full.
+extern "C" JNIEXPORT jdoubleArray JNICALL
+Java_com_owlex_ai_llm_LlamaNative_benchmark(JNIEnv *env, jobject, jlong handle, jint n_prompt, jint n_gen) {
+    auto *engine = reinterpret_cast<Engine *>(handle);
+    jdoubleArray out = env->NewDoubleArray(2);
+    if (engine == nullptr) return out;
+
+    llama_memory_t memory = llama_get_memory(engine->ctx);
+    llama_memory_clear(memory, true);
+    engine->cached.clear();
+
+    const llama_vocab *vocab = llama_model_get_vocab(engine->model);
+    const llama_token token = llama_vocab_bos(vocab) >= 0 ? llama_vocab_bos(vocab) : 0;
+    common_batch batch(engine->ctx);
+    for (int i = 0; i < n_prompt; i++) batch.add(token, i, 0, i == n_prompt - 1);
+
+    const int64_t t0 = ggml_time_us();
+    const bool prompt_ok = llama_process(engine->ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0;
+    const int64_t t1 = ggml_time_us();
+    bool gen_ok = prompt_ok;
+    for (int i = 0; gen_ok && i < n_gen; i++) {
+        batch.clear();
+        batch.add(token, n_prompt + i, 0, true);
+        gen_ok = llama_process(engine->ctx, LLAMA_PROCESS_TYPE_DECODE, batch.get()) == 0;
+    }
+    const int64_t t2 = ggml_time_us();
+    llama_memory_clear(memory, true);
+
+    const jdouble speeds[2] = {
+        prompt_ok ? n_prompt / ((t1 - t0) / 1e6) : 0.0,
+        gen_ok ? n_gen / ((t2 - t1) / 1e6) : 0.0
+    };
+    env->SetDoubleArrayRegion(out, 0, 2, speeds);
+    return out;
 }
 
 // Generates the assistant's reply to the chat (roles[i], contents[i]). Each piece of text

@@ -77,6 +77,10 @@ fun ModelsHelpScreen(onBack: () -> Unit) {
             }
 
             Spacer(Modifier.height(OwlexSpace.xl))
+            Label("Speed test")
+            SpeedTest()
+
+            Spacer(Modifier.height(OwlexSpace.xl))
             Label("Which models suit it")
             Group {
                 ModelCatalog.models.forEach { model ->
