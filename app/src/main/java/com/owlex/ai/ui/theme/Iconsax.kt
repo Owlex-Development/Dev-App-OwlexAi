@@ -175,6 +175,69 @@ object Iconsax {
         )
     }
 
+    /** iconsax linear `arrow-down-2` */
+    val ChevronDown: ImageVector by lazy {
+        icon(
+            "ChevronDown",
+            p("M19.92 8.95l-6.52 6.52c-.77.77-2.03.77-2.8 0L4.08 8.95", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `code-1` */
+    val Terminal: ImageVector by lazy {
+        icon(
+            "Terminal",
+            p("M6.89 9c.98.49 1.82 1.23 2.43 2.15.35.52.35 1.19 0 1.71-.61.91-1.45 1.65-2.43 2.14M13 15h4", stroke = true, round = true),
+            p("M9 22h6c5 0 7-2 7-7V9c0-5-2-7-7-7H9C4 2 2 4 2 9v6c0 5 2 7 7 7Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `code` */
+    val Code: ImageVector by lazy {
+        icon(
+            "Code",
+            p("M9 13c-.66.33-1.21.82-1.62 1.43-.23.35-.23.79 0 1.14.41.61.96 1.1 1.62 1.43M15.21 13c.66.33 1.21.82 1.62 1.43.23.35.23.79 0 1.14-.41.61-.96 1.1-1.62 1.43", stroke = true, round = true),
+            p("M9 22h6c5 0 7-2 7-7V9c0-5-2-7-7-7H9C4 2 2 4 2 9v6c0 5 2 7 7 7ZM2.23 8.01 21.45 8", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `folder-2` */
+    val Folder: ImageVector by lazy {
+        icon(
+            "Folder",
+            p("M22 11v6c0 4-1 5-5 5H7c-4 0-5-1-5-5V7c0-4 1-5 5-5h1.5c1.5 0 1.83.44 2.4 1.2l1.5 2c.38.5.6.8 1.6.8h3c4 0 5 1 5 5Z", stroke = true),
+            p("M8 2h9c2 0 3 1 3 3v1.38", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `hierarchy` */
+    val Hierarchy: ImageVector by lazy {
+        icon(
+            "Hierarchy",
+            p("M5 9v7M5.25 8.5a3.25 3.25 0 1 0 0-6.5 3.25 3.25 0 0 0 0 6.5ZM5 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6ZM19 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", stroke = true, round = true),
+            p("M5.13 9a4.058 4.058 0 0 0 3.94 3.04l3.43-.01a5.989 5.989 0 0 1 5.67 4.01", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `element-plus` */
+    val Plugin: ImageVector by lazy {
+        icon(
+            "Plugin",
+            p("M22 8.27V4.23C22 2.64 21.36 2 19.77 2h-4.04c-1.59 0-2.23.64-2.23 2.23v4.04c0 1.59.64 2.23 2.23 2.23h4.04c1.59 0 2.23-.64 2.23-2.23ZM10.5 8.52V3.98C10.5 2.57 9.86 2 8.27 2H4.23C2.64 2 2 2.57 2 3.98v4.53c0 1.42.64 1.98 2.23 1.98h4.04c1.59.01 2.23-.56 2.23-1.97ZM10.5 19.77v-4.04c0-1.59-.64-2.23-2.23-2.23H4.23c-1.59 0-2.23.64-2.23 2.23v4.04C2 21.36 2.64 22 4.23 22h4.04c1.59 0 2.23-.64 2.23-2.23Z", stroke = true, round = true),
+            p("M14.5 17.5h6M17.5 20.5v-6", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `global` */
+    val Global: ImageVector by lazy {
+        icon(
+            "Global",
+            p("M12 22c5.523 0 10-4.477 10-10S17.523 2 12 2 2 6.477 2 12s4.477 10 10 10Z", stroke = true, round = true),
+            p("M8 3h1a28.424 28.424 0 0 0 0 18H8M15 3a28.424 28.424 0 0 1 0 18", stroke = true, round = true),
+            p("M3 16v-1a28.424 28.424 0 0 0 18 0v1M3 9a28.424 28.424 0 0 1 18 0", stroke = true, round = true)
+        )
+    }
+
     /** iconsax linear `document-text` */
     val Document: ImageVector by lazy {
         icon(

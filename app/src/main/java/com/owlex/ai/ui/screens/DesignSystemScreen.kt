@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.owlex.ai.ui.components.Chip
+import com.owlex.ai.ui.components.Composer
 import com.owlex.ai.ui.components.FeatureTile
 import com.owlex.ai.ui.components.GreetingHeader
 import com.owlex.ai.ui.components.HintText
@@ -97,6 +98,7 @@ fun DesignSystemScreen(
             Section("Buttons") { ButtonsSection() }
             Section("Icons") { IconsSection() }
             Section("Home") { HomePreview() }
+            Section("Composer") { ComposerPreview() }
             Section("Apps grid") { AppsPreview() }
             Section("Onboarding") { OnboardingPreview() }
             Section("Updates") {
@@ -302,19 +304,33 @@ private fun HomePreview() {
     }
 }
 
+/** The chat composer, live: type to see the black button turn into Send. */
+@Composable
+private fun ComposerPreview() {
+    var text by remember { mutableStateOf("") }
+    var model by remember { mutableStateOf("Owly 1") }
+    Composer(
+        value = text,
+        onValueChange = { text = it },
+        model = model,
+        models = listOf("Owly 1", "Owly 1 Mini"),
+        onModelChange = { model = it },
+        onSend = { text = "" }
+    )
+}
+
 /** The apps screen, in a frame: hint, two-column tiles and the search bar. */
 @Composable
 private fun AppsPreview() {
     var query by remember { mutableStateOf("") }
     val tiles = listOf(
-        Triple("Space", OwlexColors.Yellow, "✎"),
-        Triple("Projects", OwlexColors.Sky, "▤"),
-        Triple("Images", OwlexColors.Blue, "◐"),
-        Triple("Scheduled", OwlexColors.Purple, "◷"),
-        Triple("Code", OwlexColors.Cobalt, ">"),
-        Triple("Plugins", OwlexColors.Teal, "@"),
-        Triple("Finance", OwlexColors.Green, "$"),
-        Triple("Health", OwlexColors.Pink, "♥︎")
+        Triple("Terminal", OwlexColors.TextPrimary, Iconsax.Terminal),
+        Triple("Files", OwlexColors.Sky, Iconsax.Folder),
+        Triple("MCP", OwlexColors.Purple, Iconsax.Hierarchy),
+        Triple("Skills", OwlexColors.Yellow, Iconsax.MagicStar),
+        Triple("Plugins", OwlexColors.Teal, Iconsax.Plugin),
+        Triple("Browser", OwlexColors.Blue, Iconsax.Global),
+        Triple("Code editor", OwlexColors.Pink, Iconsax.Code)
     ).filter { query.isBlank() || it.first.contains(query, ignoreCase = true) }
 
     Frame(OwlexColors.Background) {

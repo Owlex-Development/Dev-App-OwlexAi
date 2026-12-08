@@ -87,9 +87,11 @@ object OwlexSize {
     val NoticeCard = 68.dp
     val NoticeEmoji = 36.dp
     val Tile = 112.dp                // feature grid tiles
-    val TileIcon = 26.dp
+    val TileIcon = 30.dp
     val PrimaryButton = 52.dp        // "Continue"
     val SendButton = 32.dp           // black circle that replaces the mic once there is text
+    val ComposerAction = 36.dp       // round actions in the composer's bottom row
+    val ComposerRadius = 26.dp
     val EdgeFade = 28.dp             // fog height at the top and bottom of scrolling areas
     val Hairline = 1.dp
 }

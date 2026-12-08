@@ -22,6 +22,11 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -242,7 +247,7 @@ fun NoticeCard(
 fun FeatureTile(
     label: String,
     color: Color,
-    glyph: String?,
+    glyph: ImageVector?,
     modifier: Modifier = Modifier,
     onClick: () -> Unit = {}
 ) {
@@ -280,7 +285,7 @@ val FlowerShape: Shape = GenericShape { size, _ ->
 
 /** A colored blob with a lighter top-left sheen and a small white glyph. */
 @Composable
-fun IconBlob(color: Color, glyph: String?, modifier: Modifier = Modifier, size: Dp = OwlexSize.TileIcon) {
+fun IconBlob(color: Color, glyph: ImageVector?, modifier: Modifier = Modifier, size: Dp = OwlexSize.TileIcon) {
     Box(
         modifier
             .size(size)
@@ -290,12 +295,7 @@ fun IconBlob(color: Color, glyph: String?, modifier: Modifier = Modifier, size: 
         contentAlignment = Alignment.Center
     ) {
         if (glyph != null) {
-            Text(
-                glyph,
-                color = Color.White,
-                style = OwlexType.Label.copy(fontSize = (size.value * 0.5f).sp, lineHeight = (size.value * 0.5f).sp),
-                textAlign = TextAlign.Center
-            )
+            Icon(glyph, null, Modifier.size(size * 0.6f), tint = Color.White)
         }
     }
 }
@@ -408,6 +408,117 @@ private fun InputPill(
                 tint = OwlexColors.Icon
             )
         }
+    }
+}
+
+/**
+ * The chat composer: a white rounded card with the text on top and a row of actions
+ * below — attach on the left; model picker, mic and the round black action on the right.
+ * The black button starts voice mode when empty and sends once there is text.
+ */
+@Composable
+fun Composer(
+    value: String,
+    onValueChange: (String) -> Unit,
+    model: String,
+    models: List<String>,
+    onModelChange: (String) -> Unit,
+    onSend: () -> Unit,
+    modifier: Modifier = Modifier,
+    placeholder: String = "How can I help you today?",
+    onAttach: () -> Unit = {},
+    onMic: () -> Unit = {},
+    onVoice: () -> Unit = {}
+) {
+    val canSend = value.isNotBlank()
+    var modelMenu by remember { mutableStateOf(false) }
+    val shape = RoundedCornerShape(OwlexSize.ComposerRadius)
+    Column(
+        modifier
+            .fillMaxWidth()
+            .softShadow(shape, 8.dp)
+            .clip(shape)
+            .background(OwlexColors.Surface)
+            .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+            .padding(start = OwlexSpace.xs, end = OwlexSpace.xs, top = OwlexSpace.md, bottom = OwlexSpace.xs)
+    ) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.xs)) {
+            if (value.isEmpty()) {
+                Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder)
+            }
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                maxLines = 6,
+                textStyle = OwlexType.Bar.copy(color = OwlexColors.TextPrimary),
+                cursorBrush = SolidColor(OwlexColors.TextPrimary),
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Spacer(Modifier.height(OwlexSpace.sm))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            ComposerIcon(Iconsax.Add, "Attach", onAttach)
+            Spacer(Modifier.weight(1f))
+            Box {
+                Row(
+                    Modifier
+                        .clip(OwlexRadius.PillShape)
+                        .clickable { modelMenu = true }
+                        .padding(horizontal = OwlexSpace.sm, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(model, style = OwlexType.CardTitle, color = OwlexColors.TextSecondary)
+                    Spacer(Modifier.width(OwlexSpace.xxs))
+                    Icon(Iconsax.ChevronDown, null, Modifier.size(16.dp), tint = OwlexColors.TextSecondary)
+                }
+                DropdownMenu(
+                    expanded = modelMenu,
+                    onDismissRequest = { modelMenu = false },
+                    containerColor = OwlexColors.Surface,
+                    shape = RoundedCornerShape(18.dp)
+                ) {
+                    models.forEach { option ->
+                        DropdownMenuItem(
+                            text = {
+                                Text(
+                                    option,
+                                    style = if (option == model) OwlexType.CardTitle else OwlexType.Body,
+                                    color = OwlexColors.TextPrimary
+                                )
+                            },
+                            onClick = { modelMenu = false; onModelChange(option) }
+                        )
+                    }
+                }
+            }
+            ComposerIcon(Iconsax.Microphone, "Dictate", onMic)
+            Spacer(Modifier.width(OwlexSpace.xxs))
+            Box(
+                Modifier
+                    .size(OwlexSize.ComposerAction)
+                    .clip(CircleShape)
+                    .background(OwlexColors.Primary)
+                    .clickable { if (canSend) onSend() else onVoice() },
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    if (canSend) Iconsax.ArrowUp else Iconsax.Sound,
+                    if (canSend) "Send" else "Voice mode",
+                    Modifier.size(18.dp),
+                    tint = OwlexColors.OnPrimary
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ComposerIcon(icon: ImageVector, description: String, onClick: () -> Unit) {
+    Box(
+        Modifier.size(OwlexSize.ComposerAction).clip(CircleShape).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) {
+        Icon(icon, description, Modifier.size(OwlexSize.BarIcon), tint = OwlexColors.Icon)
     }
 }
 

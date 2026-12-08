@@ -15,14 +15,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.owlex.ai.ui.screens.ChatMessage
-import com.owlex.ai.ui.screens.ChatScreen
+import com.owlex.ai.ui.screens.MainScreen
 import com.owlex.ai.ui.screens.DesignSystemScreen
 import com.owlex.ai.ui.screens.LogScreen
 import com.owlex.ai.ui.theme.OwlexTheme
 import com.owlex.ai.update.UpdateManager
 
-/** Chat is home; Design System and Log are opened from its menu. */
-private enum class Screen { Chat, DesignSystem, Log }
+/** Main holds Home, Chat and Apps; Design System and Log open from its menu. */
+private enum class Screen { Main, DesignSystem, Log }
 
 class MainActivity : ComponentActivity() {
 
@@ -35,8 +35,8 @@ class MainActivity : ComponentActivity() {
         val versionName = AppLog.versionName(this)
         setContent {
             OwlexTheme {
-                // A small back stack: Log can be opened from Chat or from Design System.
-                var stack by rememberSaveable { mutableStateOf(listOf(Screen.Chat)) }
+                // A small back stack: Log can be opened from Main or from Design System.
+                var stack by rememberSaveable { mutableStateOf(listOf(Screen.Main)) }
                 val messages = remember { mutableStateListOf<ChatMessage>() }
                 val updateState by UpdateManager.state.collectAsState()
 
@@ -46,7 +46,7 @@ class MainActivity : ComponentActivity() {
                 if (stack.size > 1) BackHandler { back() }
 
                 when (stack.last()) {
-                    Screen.Chat -> ChatScreen(
+                    Screen.Main -> MainScreen(
                         messages = messages,
                         updateState = updateState,
                         onInstallUpdate = ::installUpdate,
