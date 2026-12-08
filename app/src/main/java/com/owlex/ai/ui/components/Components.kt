@@ -594,7 +594,8 @@ fun TabBar(selected: Tab, onSelect: (Tab) -> Unit, modifier: Modifier = Modifier
 // Hero
 // ---------------------------------------------------------------------------------------
 
-/** The blue sky that fades to white, with a glow behind the mascot. */
+/** The blue sky that fades into the page, with a glow behind the mascot. */
+@Composable
 fun Modifier.skyBackground(): Modifier = this
     .background(
         Brush.verticalGradient(

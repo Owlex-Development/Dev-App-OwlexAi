@@ -1,12 +1,17 @@
 package com.owlex.ai
 
 import android.content.ActivityNotFoundException
+import android.graphics.Color
+import android.os.Build
 import android.os.Bundle
 import android.widget.Toast
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -15,26 +20,49 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import com.owlex.ai.ui.screens.ChatMessage
-import com.owlex.ai.ui.screens.MainScreen
 import com.owlex.ai.ui.screens.DesignSystemScreen
 import com.owlex.ai.ui.screens.LogScreen
+import com.owlex.ai.ui.screens.MainScreen
+import com.owlex.ai.ui.screens.SettingsScreen
 import com.owlex.ai.ui.theme.OwlexTheme
+import com.owlex.ai.ui.theme.ThemeMode
 import com.owlex.ai.update.UpdateManager
 
-/** Main holds Home, Chat and Apps; Design System and Log open from its menu. */
-private enum class Screen { Main, DesignSystem, Log }
+/** Main holds Home, Chat and Apps; the other screens open from its menu and buttons. */
+private enum class Screen { Main, Settings, DesignSystem, Log }
 
 class MainActivity : ComponentActivity() {
 
+    private var themeMode by mutableStateOf(ThemeMode.System)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        enableEdgeToEdge()
+        themeMode = Settings.themeMode(this)
         // Look for an update on every launch; it downloads in the background.
         if (savedInstanceState == null) UpdateManager.checkAndDownload()
 
         val versionName = AppLog.versionName(this)
         setContent {
-            OwlexTheme {
+            val dark = when (themeMode) {
+                ThemeMode.System -> isSystemInDarkTheme()
+                ThemeMode.Light -> false
+                ThemeMode.Dark -> true
+            }
+            // Status and navigation bar icons follow the app's theme, not the system's:
+            // black on the light pages, white on the dark ones.
+            DisposableEffect(dark) {
+                val style = if (dark) {
+                    SystemBarStyle.dark(Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(Color.TRANSPARENT, Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+                // No grey scrim behind the 3-button navigation bar.
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) window.isNavigationBarContrastEnforced = false
+                onDispose {}
+            }
+
+            OwlexTheme(dark) {
                 // A small back stack: Log can be opened from Main or from Design System.
                 var stack by rememberSaveable { mutableStateOf(listOf(Screen.Main)) }
                 val messages = remember { mutableStateListOf<ChatMessage>() }
@@ -50,9 +78,22 @@ class MainActivity : ComponentActivity() {
                         messages = messages,
                         updateState = updateState,
                         onInstallUpdate = ::installUpdate,
+                        onOpenSettings = { open(Screen.Settings) },
                         onOpenDesignSystem = { open(Screen.DesignSystem) },
                         onOpenLog = { open(Screen.Log) },
                         onCheckUpdates = { UpdateManager.checkAndDownload() }
+                    )
+                    Screen.Settings -> SettingsScreen(
+                        themeMode = themeMode,
+                        onThemeModeChange = {
+                            themeMode = it
+                            Settings.setThemeMode(this, it)
+                        },
+                        versionName = versionName,
+                        updateState = updateState,
+                        onCheckUpdates = { UpdateManager.checkAndDownload() },
+                        onInstallUpdate = ::installUpdate,
+                        onBack = ::back
                     )
                     Screen.DesignSystem -> DesignSystemScreen(
                         versionName = versionName,

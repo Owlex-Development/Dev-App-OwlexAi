@@ -63,6 +63,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.owlex.ai.ui.components.Composer
 import com.owlex.ai.ui.components.FeatureTile
@@ -103,6 +104,7 @@ fun MainScreen(
     messages: SnapshotStateList<ChatMessage>,
     updateState: UpdateManager.State,
     onInstallUpdate: () -> Unit,
+    onOpenSettings: () -> Unit,
     onOpenDesignSystem: () -> Unit,
     onOpenLog: () -> Unit,
     onCheckUpdates: () -> Unit
@@ -133,7 +135,7 @@ fun MainScreen(
             onOpenDesignSystem = onOpenDesignSystem,
             onOpenLog = onOpenLog,
             onCheckUpdates = onCheckUpdates,
-            onSettings = { comingSoon("Settings") }
+            onSettings = onOpenSettings
         )
 
         HorizontalPager(
@@ -158,7 +160,7 @@ fun MainScreen(
     }
 }
 
-/** Menu on the left on every page; voice on Home and Chat, settings on Apps. */
+/** Menu on the left, the page's title in the middle; voice on Home and Chat, settings on Apps. */
 @Composable
 private fun TopBar(
     page: Tab,
@@ -180,12 +182,30 @@ private fun TopBar(
                 containerColor = OwlexColors.Surface,
                 shape = RoundedCornerShape(18.dp)
             ) {
+                MenuRow("Settings", Iconsax.Setting) { menuOpen = false; onSettings() }
                 MenuRow("Design System", Iconsax.ColorSwatch) { menuOpen = false; onOpenDesignSystem() }
                 MenuRow("Log", Iconsax.Document) { menuOpen = false; onOpenLog() }
                 MenuRow("Check for updates", Iconsax.Import) { menuOpen = false; onCheckUpdates() }
             }
         }
-        Spacer(Modifier.weight(1f))
+        AnimatedContent(
+            targetState = page,
+            modifier = Modifier.weight(1f),
+            transitionSpec = { fadeIn() togetherWith fadeOut() },
+            label = "title"
+        ) { shown ->
+            Text(
+                when (shown) {
+                    Tab.Home -> "Home"
+                    Tab.Assistant -> "Chat"
+                    Tab.Apps -> "Apps"
+                },
+                Modifier.fillMaxWidth(),
+                style = OwlexType.CardTitle,
+                color = OwlexColors.TextPrimary,
+                textAlign = TextAlign.Center
+            )
+        }
         AnimatedContent(
             targetState = page == Tab.Apps,
             transitionSpec = { fadeIn() togetherWith fadeOut() },
@@ -363,7 +383,7 @@ private fun TypingDots() {
 private data class AppEntry(val name: String, val color: Color, val icon: ImageVector)
 
 private val APPS = listOf(
-    AppEntry("Terminal", OwlexColors.TextPrimary, Iconsax.Terminal),
+    AppEntry("Terminal", OwlexColors.Graphite, Iconsax.Terminal),
     AppEntry("Files", OwlexColors.Sky, Iconsax.Folder),
     AppEntry("MCP", OwlexColors.Purple, Iconsax.Hierarchy),
     AppEntry("Skills", OwlexColors.Yellow, Iconsax.MagicStar),

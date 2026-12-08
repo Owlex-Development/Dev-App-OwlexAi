@@ -238,6 +238,49 @@ object Iconsax {
         )
     }
 
+    /** iconsax linear `sun-1` */
+    val Sun: ImageVector by lazy {
+        icon(
+            "Sun",
+            p("M12 18.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13Z", stroke = true, round = true),
+            p("m19.14 19.14-.13-.13m0-14.02.13-.13-.13.13ZM4.86 19.14l.13-.13-.13.13ZM12 2.08V2v.08ZM12 22v-.08.08ZM2.08 12H2h.08ZM22 12h-.08.08ZM4.99 4.99l-.13-.13.13.13Z", stroke = true, width = 2f, round = true)
+        )
+    }
+
+    /** iconsax linear `moon` */
+    val Moon: ImageVector by lazy {
+        icon(
+            "Moon",
+            p("M2.03 12.42c.36 5.15 4.73 9.34 9.96 9.57 3.69.16 6.99-1.56 8.97-4.27.82-1.11.38-1.85-.99-1.6-.67.12-1.36.17-2.08.14C13 16.06 9 11.97 8.98 7.14c-.01-1.3.26-2.53.75-3.65.54-1.24-.11-1.83-1.36-1.3C4.41 3.86 1.7 7.85 2.03 12.42Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `mobile` */
+    val Mobile: ImageVector by lazy {
+        icon(
+            "Mobile",
+            p("M17 6v10c0 4-1 5-5 5H6c-4 0-5-1-5-5V6c0-4 1-5 5-5h6c4 0 5 1 5 5ZM11 4.5H7", stroke = true, round = true),
+            p("M9 18.1A1.55 1.55 0 1 0 9 15a1.55 1.55 0 0 0 0 3.1Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax bold `tick-circle` */
+    val TickCircleBold: ImageVector by lazy {
+        icon(
+            "TickCircleBold",
+            p("M12 2C6.49 2 2 6.49 2 12s4.49 10 10 10 10-4.49 10-10S17.51 2 12 2Zm4.78 7.7-5.67 5.67a.75.75 0 0 1-1.06 0l-2.83-2.83a.754.754 0 0 1 0-1.06c.29-.29.77-.29 1.06 0l2.3 2.3 5.14-5.14c.29-.29.77-.29 1.06 0 .29.29.29.76 0 1.06Z", fill = true)
+        )
+    }
+
+    /** iconsax linear `info-circle` */
+    val InfoCircle: ImageVector by lazy {
+        icon(
+            "InfoCircle",
+            p("M12 22c5.5 0 10-4.5 10-10S17.5 2 12 2 2 6.5 2 12s4.5 10 10 10ZM12 8v5", stroke = true, round = true),
+            p("M11.995 16h.009", stroke = true, width = 2f, round = true)
+        )
+    }
+
     /** iconsax linear `document-text` */
     val Document: ImageVector by lazy {
         icon(
