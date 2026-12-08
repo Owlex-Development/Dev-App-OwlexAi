@@ -66,7 +66,13 @@ object CodeHighlighter {
     private val HASH_COMMENTS = setOf("python", "shell", "ruby", "rb", "yaml", "yml", "toml", "r", "perl", "dockerfile", "makefile")
     private val DASH_COMMENTS = setOf("sql", "lua", "haskell")
 
-    fun highlight(code: String, language: String, colors: CodeColors): AnnotatedString {
+    /** Highlighted [code]; plain text if anything goes wrong, never an exception. */
+    fun highlight(code: String, language: String, colors: CodeColors): AnnotatedString =
+        runCatching { colorize(code, language, colors) }.getOrElse {
+            buildAnnotatedString { withStyle(SpanStyle(color = colors.text)) { append(code) } }
+        }
+
+    private fun colorize(code: String, language: String, colors: CodeColors): AnnotatedString {
         val lang = language.lowercase().let { ALIASES[it] ?: it }
         val keywords = COMMON + BY_LANGUAGE[lang].orEmpty()
         val caseInsensitive = lang == "sql"
@@ -76,9 +82,11 @@ object CodeHighlighter {
             "html", "xml", "markdown", "md", "json", "text", "txt", "" -> null
             else -> "//"
         }
+        // Every named group must exist in the pattern (asking a match for a group the pattern
+        // does not have throws), so languages without line comments get one that never matches.
         val pattern = buildList {
             add("""(?<block>/\*[\s\S]*?(\*/|$)|<!--[\s\S]*?(-->|$))""")
-            if (lineComment != null) add("""(?<line>(?:$lineComment)[^\n]*)""")
+            add(if (lineComment != null) """(?<line>(?:$lineComment)[^\n]*)""" else """(?<line>(?!))""")
             add("""(?<str>""${'"'}[\s\S]*?(""${'"'}|$)|"(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)""")
             add("""(?<num>\b\d[\d_]*(?:\.\d+)?(?:[eE][+-]?\d+)?[fFlLuU]?\b|\b0[xX][0-9a-fA-F_]+\b)""")
             add("""(?<word>[A-Za-z_$][\w$]*)""")
