@@ -6,7 +6,7 @@
 # named lib*.so are installed there, so the files are renamed:
 #   libproot.so         the proot program
 #   libproot-loader.so  proot's loader, which starts the Linux programs
-#   libtalloc.so        the library proot needs
+#   libtalloc.so, libandroid-shmem.so  the libraries proot needs
 # proot asks for "libtalloc.so.2" by name; patchelf points it at "libtalloc.so".
 #
 # Needs: curl, ar, tar with xz, patchelf. Run from the repository root.
@@ -39,6 +39,7 @@ extract() {
 
 extract proot
 extract libtalloc
+extract libandroid-shmem
 
 PREFIX="data/data/com.termux/files/usr"
 mkdir -p "$OUT"
@@ -46,19 +47,22 @@ cp "$WORK/proot/$PREFIX/bin/proot" "$OUT/libproot.so"
 cp "$WORK/proot/$PREFIX/libexec/proot/loader" "$OUT/libproot-loader.so"
 talloc="$(find "$WORK/libtalloc/$PREFIX/lib" -name 'libtalloc.so.*' -type f | head -n 1)"
 cp "$talloc" "$OUT/libtalloc.so"
+cp "$WORK/libandroid-shmem/$PREFIX/lib/libandroid-shmem.so" "$OUT/libandroid-shmem.so"
 
 patchelf --replace-needed libtalloc.so.2 libtalloc.so "$OUT/libproot.so"
 patchelf --set-soname libtalloc.so "$OUT/libtalloc.so"
-patchelf --remove-rpath "$OUT/libproot.so" || true
+for f in libproot.so libtalloc.so libandroid-shmem.so; do patchelf --remove-rpath "$OUT/$f" || true; done
 chmod 755 "$OUT"/libproot.so "$OUT"/libproot-loader.so
 
-echo "Libraries proot needs:"
-needed="$(readelf -d "$OUT/libproot.so" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
-echo "$needed"
-for lib in $needed; do
-    case "$lib" in
-        libc.so|libdl.so|libm.so|liblog.so|libtalloc.so) ;;
-        *) echo "proot needs $lib, which the app does not ship" >&2; exit 1 ;;
-    esac
+# Every library they need must be Android's own or one shipped here.
+for f in libproot.so libtalloc.so libandroid-shmem.so; do
+    needed="$(readelf -d "$OUT/$f" | sed -n 's/.*Shared library: \[\(.*\)\]/\1/p')"
+    echo "$f needs: $(echo $needed)"
+    for lib in $needed; do
+        case "$lib" in
+            libc.so|libdl.so|libm.so|liblog.so|libtalloc.so|libandroid-shmem.so) ;;
+            *) echo "$f needs $lib, which the app does not ship" >&2; exit 1 ;;
+        esac
+    done
 done
 ls -la "$OUT"
