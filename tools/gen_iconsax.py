@@ -33,6 +33,7 @@ ICONS = [
     ("Hierarchy", "Linear", "hierarchy"),
     ("Plugin", "Linear", "element-plus"),
     ("Global", "Linear", "global"),
+    ("Lock", "Linear", "lock"),
     ("Sun", "Linear", "sun-1"),
     ("Moon", "Linear", "moon"),
     ("Mobile", "Linear", "mobile"),

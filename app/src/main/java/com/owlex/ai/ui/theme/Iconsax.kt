@@ -238,6 +238,15 @@ object Iconsax {
         )
     }
 
+    /** iconsax linear `lock` */
+    val Lock: ImageVector by lazy {
+        icon(
+            "Lock",
+            p("M6 10V8c0-3.31 1-6 6-6s6 2.69 6 6v2M17 22H7c-4 0-5-1-5-5v-2c0-4 1-5 5-5h10c4 0 5 1 5 5v2c0 4-1 5-5 5Z", stroke = true, round = true),
+            p("M15.996 16h.01M11.995 16h.01M7.995 16h.008", stroke = true, width = 2f, round = true)
+        )
+    }
+
     /** iconsax linear `sun-1` */
     val Sun: ImageVector by lazy {
         icon(

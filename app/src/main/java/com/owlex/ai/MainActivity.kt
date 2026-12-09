@@ -78,6 +78,7 @@ class MainActivity : ComponentActivity() {
                 var terminalEnv by remember { mutableStateOf<LinuxEnv.Env?>(null) }
                 var modelTermKey by rememberSaveable { mutableStateOf("") }
                 var browserEnv by rememberSaveable { mutableStateOf<String?>(null) }
+                var browserUrl by rememberSaveable { mutableStateOf<String?>(null) }
 
                 // Keeps each screen's state while another screen is on top.
                 val saved = rememberSaveableStateHolder()
@@ -105,12 +106,17 @@ class MainActivity : ComponentActivity() {
                                         if (busy != null) { modelTermKey = busy.env.key; open(Screen.ModelTerminal) }
                                         else { terminalEnv = null; open(Screen.Terminal) }
                                     }
-                                    Place.Browser -> { browserEnv = null; open(Screen.Browser) }
+                                    Place.Browser -> {
+                                        // The browser of the project on screen, else of the Linux in use.
+                                        browserEnv = target.takeIf { it.startsWith("p:") }?.let { "project-" + it.substring(2) }
+                                        browserUrl = null
+                                        open(Screen.Browser)
+                                    }
                                     Place.Settings -> open(Screen.Settings)
                                 }
                             },
                             onOpenTerminal = { env -> terminalEnv = env; open(Screen.Terminal) },
-                            onOpenBrowser = { env -> browserEnv = env.key; open(Screen.Browser) },
+                            onOpenBrowser = { key, url -> browserEnv = key; browserUrl = url; open(Screen.Browser) },
                             updateState = updateState,
                             onInstallUpdate = ::installUpdate
                         )
@@ -139,7 +145,7 @@ class MainActivity : ComponentActivity() {
                             onOpenTerminal = { env -> terminalEnv = env; back(); open(Screen.Terminal) }
                         )
                         Screen.Terminal -> TerminalScreen(onBack = ::back, onOpenLinux = { open(Screen.Linux) }, env = terminalEnv)
-                        Screen.Browser -> BrowserScreen(startEnvKey = browserEnv, onBack = ::back)
+                        Screen.Browser -> BrowserScreen(envKey = browserEnv, startUrl = browserUrl, onBack = ::back)
                         Screen.Linux -> LinuxScreen(onBack = ::back, onOpenTerminal = { terminalEnv = null; open(Screen.Terminal) })
                     }
                 }

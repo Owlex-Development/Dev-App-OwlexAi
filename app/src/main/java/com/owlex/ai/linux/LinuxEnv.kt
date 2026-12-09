@@ -92,13 +92,22 @@ object LinuxEnv {
             .mapNotNull { it.removePrefix("t:").takeIf { _ -> it.startsWith("t:") }?.toIntOrNull() }
             .distinct()
 
-    /** Those of [portsOf] that accept a connection now. */
-    fun livePortsOf(env: Env): List<Int> = portsOf(env).filter { port ->
+    /**
+     * Those of [portsOf], and [env]'s own [portOf], that accept a connection now. The own
+     * port is tried even when the registry has not seen it, unless another Linux listens there.
+     */
+    fun livePortsOf(env: Env): List<Int> {
+        val others = isolationDir.listFiles { f -> f.name.endsWith(".ports") && f != registryOf(env) }.orEmpty()
+            .flatMap { f -> runCatching { f.readLines() }.getOrDefault(emptyList()) }.toSet()
+        val own = portOf(env).takeIf { "t:$it" !in others }
+        return (portsOf(env) + listOfNotNull(own)).distinct().filter(::accepts)
+    }
+
+    private fun accepts(port: Int): Boolean =
         runCatching {
             java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 300) }
             true
         }.getOrDefault(false)
-    }
 
     /** Version 1.0.16 kept one Alpine in linux/alpine with linux/installed. */
     private fun migrateOldAlpine() {

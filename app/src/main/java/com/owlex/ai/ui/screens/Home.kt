@@ -4,6 +4,9 @@ import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.platform.UriHandler
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -35,7 +38,7 @@ fun HomeScreen(
     onTarget: (String) -> Unit,
     onOpen: (Place) -> Unit,
     onOpenTerminal: (LinuxEnv.Env) -> Unit,
-    onOpenBrowser: (LinuxEnv.Env) -> Unit,
+    onOpenBrowser: (envKey: String, url: String?) -> Unit,
     updateState: UpdateManager.State,
     onInstallUpdate: () -> Unit
 ) {
@@ -119,7 +122,7 @@ private fun ProjectChat(
     openDrawer: () -> Unit,
     plusMenu: List<MenuEntry>,
     onOpenTerminal: (LinuxEnv.Env) -> Unit,
-    onOpenBrowser: (LinuxEnv.Env) -> Unit,
+    onOpenBrowser: (envKey: String, url: String?) -> Unit,
     onGone: () -> Unit,
     onOpen: (Place) -> Unit
 ) {
@@ -139,6 +142,13 @@ private fun ProjectChat(
     val chat = remember(project.id, project.name) { Projects.chatOf(project) }
     val state = states[project.id]
     val env = Projects.envOf(project)
+    // Every link in a project's chat opens in that project's own browser.
+    val links = remember(project.id) {
+        object : UriHandler {
+            override fun openUri(uri: String) = onOpenBrowser("project-${project.id}", uri)
+        }
+    }
+    CompositionLocalProvider(LocalUriHandler provides links) {
     ChatScreen(
         chat = chat,
         title = project.name,
@@ -147,7 +157,7 @@ private fun ProjectChat(
         placeholder = "Ask about ${project.name}",
         menu = listOfNotNull(
             env?.let { e -> MenuEntry(Iconsax.Terminal, "Terminal") { onOpenTerminal(e) } },
-            env?.let { e -> MenuEntry(Iconsax.Global, "Preview") { onOpenBrowser(e) } },
+            MenuEntry(Iconsax.Global, "Preview") { onOpenBrowser("project-${project.id}", null) },
             MenuEntry(Iconsax.Document, "Rename") { renaming = true },
             MenuEntry(Iconsax.Trash, "Delete project", danger = true) { deleting = true }
         ),
@@ -168,6 +178,7 @@ private fun ProjectChat(
             else -> null
         }
     )
+    }
     if (renaming) {
         RenameDialog(project.name, { renaming = false }) { Projects.rename(project, it); renaming = false }
     }
