@@ -1,9 +1,21 @@
 package com.owlex.ai.ui.screens
 
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.graphics.Typeface
+import android.view.KeyEvent
+import android.view.MotionEvent
+import android.view.inputmethod.InputMethodManager
+import android.widget.Toast
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.gestures.detectHorizontalDragGestures
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -19,265 +31,452 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.selection.SelectionContainer
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.input.KeyboardCapitalization
-import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.RectangleShape
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.view.WindowCompat
 import com.owlex.ai.AppLog
+import com.owlex.ai.linux.Distros
 import com.owlex.ai.linux.LinuxEnv
-import com.owlex.ai.ui.components.Chip
-import com.owlex.ai.ui.components.HintText
-import com.owlex.ai.ui.components.IconBlob
-import com.owlex.ai.ui.components.PrimaryButton
-import com.owlex.ai.ui.components.ScreenTopBar
-import com.owlex.ai.ui.components.edgeFade
+import com.owlex.ai.linux.TerminalSessions
 import com.owlex.ai.ui.theme.Iconsax
-import com.owlex.ai.ui.theme.OwlexColors
-import com.owlex.ai.ui.theme.OwlexRadius
-import com.owlex.ai.ui.theme.OwlexSize
-import com.owlex.ai.ui.theme.OwlexSpace
-import com.owlex.ai.ui.theme.OwlexType
-import java.util.Locale
+import com.termux.terminal.TerminalSession
+import com.termux.terminal.TerminalSessionClient
+import com.termux.view.TerminalView
+import com.termux.view.TerminalViewClient
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
 
-/** The terminal as its own page, opened from the Apps grid. */
+// Termux's own colours: black terminal, dark drawer, cyan for an active CTRL / ALT.
+private val TermBlack = Color(0xFF000000)
+private val DrawerBg = Color(0xFF212121)
+private val DrawerSelected = Color(0xFF424242)
+private val KeyText = Color(0xFFFFFFFF)
+private val KeyActive = Color(0xFF80DEEA)
+private val KeyPressed = Color(0xFF7F7F7F)
+
+/** The terminal as its own full-screen page, opened from the Apps grid or the menu. */
 @Composable
-fun TerminalScreen(onBack: () -> Unit) {
-    var confirmRemove by remember { mutableStateOf(false) }
-    val state by LinuxEnv.state.collectAsState()
-    Column(
+fun TerminalScreen(onBack: () -> Unit, onOpenLinux: () -> Unit) {
+    // White status bar icons on the black page, as in Termux.
+    val view = LocalView.current
+    DisposableEffect(Unit) {
+        val window = (view.context as? Activity)?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        val wasLight = controller?.isAppearanceLightStatusBars
+        controller?.isAppearanceLightStatusBars = false
+        controller?.isAppearanceLightNavigationBars = false
+        onDispose {
+            if (wasLight != null) {
+                controller.isAppearanceLightStatusBars = wasLight
+                controller.isAppearanceLightNavigationBars = wasLight
+            }
+        }
+    }
+    Box(
         Modifier
             .fillMaxSize()
-            .background(OwlexColors.Background)
+            .background(TermBlack)
             .statusBarsPadding()
             .navigationBarsPadding()
             .imePadding()
     ) {
-        ScreenTopBar(
-            "Terminal", onBack,
-            action = Iconsax.Trash.takeIf { state is LinuxEnv.State.Ready },
-            actionDescription = "Remove Linux",
-            onAction = { confirmRemove = true }
-        )
-        Box(Modifier.weight(1f)) { TerminalContent() }
-    }
-    if (confirmRemove) {
-        AlertDialog(
-            onDismissRequest = { confirmRemove = false },
-            containerColor = OwlexColors.Surface,
-            title = { Text("Remove Linux?", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary) },
-            text = {
-                Text(
-                    "Deletes Alpine Linux and everything you installed or saved in it. You can install it again later.",
-                    style = OwlexType.Body,
-                    color = OwlexColors.TextSecondary
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { confirmRemove = false; LinuxEnv.uninstall() }) {
-                    Text("Remove", color = OwlexColors.Error)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmRemove = false }) { Text("Cancel", color = OwlexColors.TextPrimary) }
-            }
-        )
+        TerminalContent(onOpenLinux, onExit = onBack)
     }
 }
 
 /**
- * The app's Linux environment: install Alpine Linux once, then type commands. Shown by
- * [TerminalScreen], and inside the main screen when Terminal is pinned to the tab bar.
+ * A copy of Termux's look: the terminal on black, the two rows of extra keys below, and
+ * the sessions drawer from the left edge. Also shown when Terminal is pinned to the tab bar.
  */
 @Composable
-fun TerminalContent() {
-    val state by LinuxEnv.state.collectAsState()
-    LaunchedEffect(Unit) { AppLog.i("Linux", "Terminal opened: ${LinuxEnv.state.value}") }
-    when (val s = state) {
-        is LinuxEnv.State.Ready -> Shell()
-        is LinuxEnv.State.Installing -> Centered {
-            IconBlob(OwlexColors.Graphite, Iconsax.Terminal)
-            Spacer(Modifier.height(OwlexSpace.lg))
-            Text(s.step, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary, textAlign = TextAlign.Center)
-            Spacer(Modifier.height(OwlexSpace.md))
-            Bar(if (s.total > 0) s.bytes.toFloat() / s.total else 0f)
-            Spacer(Modifier.height(OwlexSpace.xs))
-            if (s.bytes > 0) {
-                HintText(
-                    if (s.total > 0) String.format(Locale.US, "%.1f of %.1f MB", s.bytes / 1e6, s.total / 1e6)
-                    else String.format(Locale.US, "%.1f MB", s.bytes / 1e6)
+fun TerminalContent(onOpenLinux: () -> Unit, onExit: (() -> Unit)? = null) {
+    val selected by LinuxEnv.selected.collectAsState()
+    val states by LinuxEnv.states.collectAsState()
+    val distro = Distros.byId(selected)?.takeIf { states[it.id] == LinuxEnv.State.Installed }
+    LaunchedEffect(Unit) { AppLog.i("Terminal", "Opened with ${distro?.id ?: "no Linux"}") }
+    if (distro == null) {
+        Column(
+            Modifier.fillMaxSize().background(TermBlack).padding(24.dp),
+            verticalArrangement = Arrangement.Center,
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            Text(
+                "No Linux installed yet.\nInstall one (Ubuntu, Debian, Alpine…) to use the terminal.",
+                color = KeyText, fontFamily = FontFamily.Monospace, fontSize = 14.sp, textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(20.dp))
+            Text(
+                "OPEN LINUX",
+                Modifier.clickable(onClick = onOpenLinux).padding(12.dp),
+                color = KeyActive, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold
+            )
+        }
+        return
+    }
+    Termux(distro, onOpenLinux, onExit)
+}
+
+@Composable
+private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, onExit: (() -> Unit)?) {
+    val context = LocalContext.current
+    val density = LocalDensity.current
+    val scope = rememberCoroutineScope()
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    var ctrl by remember { mutableStateOf(false) }
+    var alt by remember { mutableStateOf(false) }
+    var titles by remember { mutableIntStateOf(0) } // bumped when a title changes
+    var terminalView by remember { mutableStateOf<TerminalView?>(null) }
+    var fontPx by remember { mutableIntStateOf(with(density) { 12.dp.toPx() }.roundToInt().let { it - it % 2 }) }
+
+    if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(distro)
+    val entry = TerminalSessions.currentEntry()
+
+    fun showKeyboard() {
+        val v = terminalView ?: return
+        v.requestFocus()
+        context.getSystemService(InputMethodManager::class.java)?.showSoftInput(v, InputMethodManager.SHOW_IMPLICIT)
+    }
+
+    fun closeSession(session: TerminalSession) {
+        TerminalSessions.sessions.firstOrNull { it.session === session }?.let(TerminalSessions::close)
+        if (TerminalSessions.sessions.isEmpty()) {
+            if (onExit != null) onExit() else TerminalSessions.create(distro)
+        }
+    }
+
+    val sessionClient = remember {
+        object : TerminalSessionClient {
+            override fun onTextChanged(changedSession: TerminalSession) {
+                if (terminalView?.currentSession === changedSession) terminalView?.onScreenUpdated()
+            }
+            override fun onTitleChanged(changedSession: TerminalSession) { titles++ }
+            override fun onSessionFinished(finishedSession: TerminalSession) { terminalView?.invalidate() }
+            override fun onCopyTextToClipboard(session: TerminalSession, text: String?) {
+                context.getSystemService(ClipboardManager::class.java)
+                    ?.setPrimaryClip(ClipData.newPlainText("Terminal", text.orEmpty()))
+            }
+            override fun onPasteTextFromClipboard(session: TerminalSession?) {
+                val text = context.getSystemService(ClipboardManager::class.java)
+                    ?.primaryClip?.getItemAt(0)?.coerceToText(context)?.toString() ?: return
+                session?.emulator?.paste(text)
+            }
+            override fun onBell(session: TerminalSession) = Unit
+            override fun onColorsChanged(session: TerminalSession) { terminalView?.invalidate() }
+            override fun onTerminalCursorStateChange(state: Boolean) = Unit
+            override fun setTerminalShellPid(session: TerminalSession, pid: Int) = Unit
+            override fun getTerminalCursorStyle(): Int? = null
+            override fun logError(tag: String?, message: String?) { AppLog.e("Terminal", message.orEmpty()) }
+            override fun logWarn(tag: String?, message: String?) { AppLog.w("Terminal", message.orEmpty()) }
+            override fun logInfo(tag: String?, message: String?) = Unit
+            override fun logDebug(tag: String?, message: String?) = Unit
+            override fun logVerbose(tag: String?, message: String?) = Unit
+            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) { AppLog.e("Terminal", message.orEmpty(), e) }
+            override fun logStackTrace(tag: String?, e: Exception?) { AppLog.e("Terminal", "Error", e) }
+        }
+    }
+    DisposableEffect(Unit) {
+        TerminalSessions.client = sessionClient
+        onDispose { if (TerminalSessions.client === sessionClient) TerminalSessions.client = null }
+    }
+
+    val viewClient = remember {
+        object : TerminalViewClient {
+            override fun onScale(scale: Float): Float {
+                if (scale < 0.9f || scale > 1.1f) {
+                    val step = with(density) { 2.dp.toPx() }.roundToInt().coerceAtLeast(2)
+                    fontPx = (fontPx + if (scale > 1f) step else -step).coerceIn(12, 96)
+                    terminalView?.setTextSize(fontPx)
+                    return 1f
+                }
+                return scale
+            }
+            override fun onSingleTapUp(e: MotionEvent?) = showKeyboard()
+            override fun shouldBackButtonBeMappedToEscape() = false
+            override fun shouldEnforceCharBasedInput() = true
+            override fun shouldUseCtrlSpaceWorkaround() = false
+            override fun isTerminalViewSelected() = true
+            override fun copyModeChanged(copyMode: Boolean) = Unit
+            override fun onKeyDown(keyCode: Int, e: KeyEvent?, session: TerminalSession?): Boolean {
+                // As in Termux: after "[Process completed]", Enter closes the session.
+                if (session != null && !session.isRunning && keyCode == KeyEvent.KEYCODE_ENTER) {
+                    closeSession(session)
+                    return true
+                }
+                return false
+            }
+            override fun onKeyUp(keyCode: Int, e: KeyEvent?) = false
+            override fun onLongPress(event: MotionEvent?) = false
+            override fun readControlKey(): Boolean = ctrl.also { if (it) ctrl = false }
+            override fun readAltKey(): Boolean = alt.also { if (it) alt = false }
+            override fun readShiftKey() = false
+            override fun readFnKey() = false
+            override fun onCodePoint(codePoint: Int, ctrlDown: Boolean, session: TerminalSession?): Boolean {
+                if (session != null && !session.isRunning && codePoint == '\r'.code) {
+                    closeSession(session)
+                    return true
+                }
+                return false
+            }
+            override fun onEmulatorSet() = Unit
+            override fun logError(tag: String?, message: String?) { AppLog.e("Terminal", message.orEmpty()) }
+            override fun logWarn(tag: String?, message: String?) { AppLog.w("Terminal", message.orEmpty()) }
+            override fun logInfo(tag: String?, message: String?) = Unit
+            override fun logDebug(tag: String?, message: String?) = Unit
+            override fun logVerbose(tag: String?, message: String?) = Unit
+            override fun logStackTraceWithMessage(tag: String?, message: String?, e: Exception?) { AppLog.e("Terminal", message.orEmpty(), e) }
+            override fun logStackTrace(tag: String?, e: Exception?) { AppLog.e("Terminal", "Error", e) }
+        }
+    }
+
+    BackHandler(enabled = drawer.isOpen) { scope.launch { drawer.close() } }
+
+    // Open the keyboard when the terminal appears, as Termux does.
+    LaunchedEffect(terminalView, entry) {
+        delay(250)
+        showKeyboard()
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        gesturesEnabled = drawer.isOpen,
+        scrimColor = Color(0x99000000),
+        drawerContent = {
+            ModalDrawerSheet(
+                drawerShape = RectangleShape,
+                drawerContainerColor = DrawerBg,
+                modifier = Modifier.width(260.dp)
+            ) {
+                Column(Modifier.fillMaxHeight()) {
+                    Row(
+                        Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("${distro.name}", Modifier.weight(1f), color = KeyText.copy(alpha = 0.7f), fontSize = 13.sp)
+                        Box(
+                            Modifier.size(44.dp).clickable { scope.launch { drawer.close() }; onOpenLinux() },
+                            contentAlignment = Alignment.Center
+                        ) { Icon(Iconsax.Setting, "Linux", Modifier.size(22.dp), tint = KeyText) }
+                    }
+                    val t = titles // re-read titles when one changes
+                    LazyColumn(Modifier.weight(1f)) {
+                        itemsIndexed(TerminalSessions.sessions) { index, item ->
+                            val title = item.session.title?.takeIf { it.isNotBlank() } ?: "~"
+                            SessionRow(
+                                "[${index + 1}] $title${if (t < 0) "" else ""}",
+                                item.distro.name,
+                                selected = index == TerminalSessions.current,
+                                onClick = {
+                                    TerminalSessions.select(index)
+                                    scope.launch { drawer.close() }
+                                },
+                                onLongClick = {
+                                    TerminalSessions.close(item)
+                                    Toast.makeText(context, "Session closed", Toast.LENGTH_SHORT).show()
+                                    if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(distro)
+                                }
+                            )
+                        }
+                    }
+                    Row(Modifier.fillMaxWidth()) {
+                        DrawerButton("KEYBOARD", Modifier.weight(1f)) {
+                            scope.launch { drawer.close() }
+                            showKeyboard()
+                        }
+                        DrawerButton("NEW SESSION", Modifier.weight(1f)) {
+                            val current = LinuxEnv.selectedDistro() ?: distro
+                            TerminalSessions.create(current)
+                            scope.launch { drawer.close() }
+                        }
+                    }
+                }
+            }
+        }
+    ) {
+        Box(Modifier.fillMaxSize().background(TermBlack)) {
+            Column(Modifier.fillMaxSize()) {
+                AndroidView(
+                    factory = { ctx ->
+                        TerminalView(ctx, null).apply {
+                            setTerminalViewClient(viewClient)
+                            setTextSize(fontPx)
+                            setTypeface(Typeface.MONOSPACE)
+                            isFocusable = true
+                            isFocusableInTouchMode = true
+                            keepScreenOn = true
+                            setBackgroundColor(android.graphics.Color.BLACK)
+                            terminalView = this
+                        }
+                    },
+                    update = { v ->
+                        val s = TerminalSessions.currentEntry()?.session
+                        if (s != null && v.currentSession !== s) {
+                            v.attachSession(s)
+                            v.onScreenUpdated()
+                        }
+                    },
+                    modifier = Modifier.weight(1f).fillMaxWidth()
+                )
+                ExtraKeys(
+                    ctrl = ctrl,
+                    alt = alt,
+                    onToggleCtrl = { ctrl = !ctrl },
+                    onToggleAlt = { alt = !alt },
+                    onKey = { key -> terminalView?.let { sendKey(it, key, ctrl, alt); ctrl = false; alt = false } }
                 )
             }
-        }
-        else -> Centered {
-            IconBlob(OwlexColors.Graphite, Iconsax.Terminal)
-            Spacer(Modifier.height(OwlexSpace.lg))
-            Text("Linux on your phone", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
-            Spacer(Modifier.height(OwlexSpace.xs))
-            HintText(
-                "A private Alpine Linux that runs inside OwlexAi, without root. " +
-                    "Install programs with apk, run scripts, use Python, git and more. " +
-                    "It downloads about 4 MB once."
+            // Swiping from the left edge opens the sessions drawer, as in Termux.
+            Box(
+                Modifier
+                    .fillMaxHeight()
+                    .width(18.dp)
+                    .pointerInput(Unit) {
+                        detectHorizontalDragGestures { _, dx -> if (dx > 8) scope.launch { drawer.open() } }
+                    }
             )
-            if (s is LinuxEnv.State.Failed) {
-                Spacer(Modifier.height(OwlexSpace.sm))
-                Text("Install failed: ${s.reason}", style = OwlexType.Hint, color = OwlexColors.Error, textAlign = TextAlign.Center)
-            }
-            Spacer(Modifier.height(OwlexSpace.lg))
-            PrimaryButton(if (s is LinuxEnv.State.Failed) "Try again" else "Install Linux", { LinuxEnv.install() }, Modifier.width(220.dp))
         }
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun Centered(content: @Composable () -> Unit) {
+private fun SessionRow(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit, onLongClick: () -> Unit) {
     Column(
-        Modifier.fillMaxSize().padding(horizontal = OwlexSpace.xl),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) { content() }
-}
-
-@Composable
-private fun Bar(fraction: Float) {
-    Box(
         Modifier
             .fillMaxWidth()
-            .height(6.dp)
-            .clip(OwlexRadius.PillShape)
-            .background(OwlexColors.Fill)
+            .background(if (selected) DrawerSelected else Color.Transparent)
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Box(
-            Modifier
-                .fillMaxWidth(fraction.coerceIn(0f, 1f))
-                .fillMaxHeight()
-                .clip(OwlexRadius.PillShape)
-                .background(OwlexColors.Primary)
-        )
+        Text(title, color = KeyText, fontFamily = FontFamily.Monospace, fontSize = 15.sp, maxLines = 1)
+        Text(subtitle, color = KeyText.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1)
     }
 }
 
-/** Common commands, one tap away. */
-private val SHORTCUTS = listOf(
-    "ls -la",
-    "apk update",
-    "apk add python3",
-    "apk add git",
-    "uname -a",
-    "cat /etc/os-release"
+@Composable
+private fun DrawerButton(text: String, modifier: Modifier, onClick: () -> Unit) {
+    Box(modifier.height(48.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
+        Text(text, color = KeyText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+    }
+}
+
+/** A key of the extra keys rows. */
+private sealed interface XKey {
+    val label: String
+    data class Code(override val label: String, val keyCode: Int) : XKey
+    data class Chars(override val label: String, val text: String) : XKey
+    object Ctrl : XKey { override val label = "CTRL" }
+    object Alt : XKey { override val label = "ALT" }
+}
+
+/** Termux's default extra keys: ESC / - HOME ↑ END PGUP, then TAB CTRL ALT ← ↓ → PGDN. */
+private val EXTRA_KEYS = listOf(
+    listOf(
+        XKey.Code("ESC", KeyEvent.KEYCODE_ESCAPE),
+        XKey.Chars("/", "/"),
+        XKey.Chars("-", "-"),
+        XKey.Code("HOME", KeyEvent.KEYCODE_MOVE_HOME),
+        XKey.Code("↑", KeyEvent.KEYCODE_DPAD_UP),
+        XKey.Code("END", KeyEvent.KEYCODE_MOVE_END),
+        XKey.Code("PGUP", KeyEvent.KEYCODE_PAGE_UP)
+    ),
+    listOf(
+        XKey.Code("TAB", KeyEvent.KEYCODE_TAB),
+        XKey.Ctrl,
+        XKey.Alt,
+        XKey.Code("←", KeyEvent.KEYCODE_DPAD_LEFT),
+        XKey.Code("↓", KeyEvent.KEYCODE_DPAD_DOWN),
+        XKey.Code("→", KeyEvent.KEYCODE_DPAD_RIGHT),
+        XKey.Code("PGDN", KeyEvent.KEYCODE_PAGE_DOWN)
+    )
 )
 
 @Composable
-private fun Shell() {
-    var input by rememberSaveable { mutableStateOf("") }
-    val scroll = rememberScrollState()
-    val output = LinuxEnv.output
-
-    LaunchedEffect(Unit) { LinuxEnv.start() }
-    // Follow the newest output.
-    LaunchedEffect(output.length, scroll.maxValue) { scroll.scrollTo(scroll.maxValue) }
-
-    fun send() {
-        LinuxEnv.send(input)
-        input = ""
+private fun ExtraKeys(
+    ctrl: Boolean,
+    alt: Boolean,
+    onToggleCtrl: () -> Unit,
+    onToggleAlt: () -> Unit,
+    onKey: (XKey) -> Unit
+) {
+    Column(Modifier.fillMaxWidth().background(TermBlack)) {
+        EXTRA_KEYS.forEach { row ->
+            Row(Modifier.fillMaxWidth().height(38.dp)) {
+                row.forEach { key ->
+                    val active = (key == XKey.Ctrl && ctrl) || (key == XKey.Alt && alt)
+                    val interaction = remember { MutableInteractionSource() }
+                    val pressed by interaction.collectIsPressedAsState()
+                    Box(
+                        Modifier
+                            .weight(1f)
+                            .fillMaxHeight()
+                            .background(if (pressed) KeyPressed else TermBlack)
+                            .clickable(interactionSource = interaction, indication = null) {
+                                when (key) {
+                                    XKey.Ctrl -> onToggleCtrl()
+                                    XKey.Alt -> onToggleAlt()
+                                    else -> onKey(key)
+                                }
+                            },
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            key.label,
+                            color = if (active) KeyActive else KeyText,
+                            fontSize = 14.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            maxLines = 1
+                        )
+                    }
+                }
+            }
+        }
     }
+}
 
-    Column(Modifier.fillMaxSize()) {
-        Box(
-            Modifier
-                .weight(1f)
-                .fillMaxWidth()
-                .padding(horizontal = OwlexSpace.md)
-                .clip(OwlexRadius.CardShape)
-                .background(OwlexColors.Surface)
-                .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.CardShape)
-        ) {
-            SelectionContainer(Modifier.edgeFade(OwlexSpace.md, OwlexSpace.md).verticalScroll(scroll)) {
-                Text(
-                    output.ifEmpty { if (LinuxEnv.running) "Starting Linux…" else "" },
-                    Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.sm, vertical = OwlexSpace.md),
-                    style = OwlexType.Mono.copy(fontSize = OwlexType.Mono.fontSize * 1.1f),
-                    color = OwlexColors.TextPrimary
-                )
-            }
+/** Sends an extra key to the terminal the way Termux's extra keys do. */
+private fun sendKey(view: TerminalView, key: XKey, ctrl: Boolean, alt: Boolean) {
+    when (key) {
+        is XKey.Code -> {
+            var meta = 0
+            if (ctrl) meta = meta or KeyEvent.META_CTRL_ON or KeyEvent.META_CTRL_LEFT_ON
+            if (alt) meta = meta or KeyEvent.META_ALT_ON or KeyEvent.META_ALT_LEFT_ON
+            view.onKeyDown(key.keyCode, KeyEvent(0, 0, KeyEvent.ACTION_UP, key.keyCode, 0, meta))
         }
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .horizontalScroll(rememberScrollState())
-                .padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.xs),
-            horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
-        ) {
-            Chip(if (LinuxEnv.running) "Restart" else "Start", onClick = { LinuxEnv.restart() })
-            Chip("Clear", onClick = { LinuxEnv.clear() })
-            SHORTCUTS.forEach { command -> Chip(command, onClick = { LinuxEnv.send(command) }) }
+        is XKey.Chars -> key.text.codePoints().forEach { cp ->
+            view.inputCodePoint(TerminalView.KEY_EVENT_SOURCE_VIRTUAL_KEYBOARD, cp, ctrl, alt)
         }
-
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .padding(start = OwlexSpace.md, end = OwlexSpace.md, bottom = OwlexSpace.xs)
-                .height(OwlexSize.Bar)
-                .clip(OwlexRadius.PillShape)
-                .background(OwlexColors.Fill)
-                .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.PillShape)
-                .padding(start = OwlexSpace.md, end = OwlexSpace.xs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Text("$", style = OwlexType.Bar, color = OwlexColors.TextTertiary)
-            Spacer(Modifier.width(OwlexSpace.xs))
-            Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                if (input.isEmpty()) Text("Type a command", style = OwlexType.Bar, color = OwlexColors.TextPlaceholder)
-                BasicTextField(
-                    value = input,
-                    onValueChange = { input = it },
-                    singleLine = true,
-                    textStyle = OwlexType.Bar.copy(color = OwlexColors.TextPrimary),
-                    cursorBrush = SolidColor(OwlexColors.TextPrimary),
-                    keyboardOptions = KeyboardOptions(
-                        capitalization = KeyboardCapitalization.None,
-                        autoCorrectEnabled = false,
-                        keyboardType = KeyboardType.Ascii,
-                        imeAction = ImeAction.Send
-                    ),
-                    keyboardActions = KeyboardActions(onSend = { send() }),
-                    modifier = Modifier.fillMaxWidth()
-                )
-            }
-            Box(
-                Modifier
-                    .size(OwlexSize.SendButton)
-                    .clip(CircleShape)
-                    .background(OwlexColors.Primary)
-                    .clickable(enabled = LinuxEnv.running) { send() },
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(Iconsax.ArrowUp, "Run", Modifier.size(18.dp), tint = OwlexColors.OnPrimary)
-            }
-        }
+        else -> Unit
     }
 }

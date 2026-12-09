@@ -15,6 +15,8 @@ object Settings {
     private const val KEY_CONTEXT = "context_size"
     private const val KEY_MAX_REPLY = "max_reply_tokens"
     private const val KEY_LOG_UPLOAD = "log_upload"
+    private const val KEY_LINUX_DISTRO = "linux_distro"
+    private const val KEY_LINUX_FOR_MODEL = "linux_for_model"
 
     /** Choices offered on the Settings page. */
     val TEMPERATURES = listOf(0.2f, 0.5f, 0.7f, 1.0f)
@@ -93,5 +95,19 @@ object Settings {
 
     fun setLogUpload(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(KEY_LOG_UPLOAD, on).apply()
+    }
+
+    /** The Linux the Terminal opens and the model uses (a [com.owlex.ai.linux.Distro] id). */
+    fun linuxDistro(context: Context): String? = prefs(context).getString(KEY_LINUX_DISTRO, null)
+
+    fun setLinuxDistro(context: Context, id: String?) {
+        prefs(context).edit().putString(KEY_LINUX_DISTRO, id).apply()
+    }
+
+    /** Whether the chat model may run commands in the selected Linux. On by default. */
+    fun linuxForModel(context: Context): Boolean = prefs(context).getBoolean(KEY_LINUX_FOR_MODEL, true)
+
+    fun setLinuxForModel(context: Context, on: Boolean) {
+        prefs(context).edit().putBoolean(KEY_LINUX_FOR_MODEL, on).apply()
     }
 }

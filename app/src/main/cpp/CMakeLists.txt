@@ -45,3 +45,7 @@ target_link_libraries(owlexllm
         llama-common
         android
         log)
+
+# The terminal's pseudo-terminal (PTY) helper from Termux (see java/com/termux/NOTICE.md).
+add_library(termux SHARED termux.c)
+target_link_libraries(termux log)

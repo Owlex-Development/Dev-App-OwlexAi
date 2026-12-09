@@ -6,3 +6,6 @@
 -keep class com.owlex.ai.llm.LlamaNative { *; }
 -keep interface com.owlex.ai.llm.LlamaNative$PieceCallback { *; }
 -keep class * implements com.owlex.ai.llm.LlamaNative$PieceCallback { *; }
+
+# Termux terminal: termux.c's JNI symbols are Java_com_termux_terminal_JNI_*.
+-keep class com.termux.terminal.JNI { *; }

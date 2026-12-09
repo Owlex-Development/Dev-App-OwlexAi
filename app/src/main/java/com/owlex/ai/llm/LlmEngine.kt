@@ -156,6 +156,7 @@ object LlmEngine {
         turns: List<Turn>,
         maxTokens: Int = Settings.maxReplyTokens(app),
         temperature: Float = Settings.temperature(app),
+        stopWhen: (String) -> Boolean = { false },
         onText: (String) -> Unit
     ): ReplyStats = withContext(thread) {
         check(handle != 0L) { "No model loaded" }
@@ -179,8 +180,9 @@ object LlmEngine {
                 bytes.write(piece)
                 pieces++
                 val all = bytes.toByteArray()
-                onText(String(all, 0, completeUtf8Length(all), Charsets.UTF_8))
-                job?.isActive != false
+                val text = String(all, 0, completeUtf8Length(all), Charsets.UTF_8)
+                onText(text)
+                job?.isActive != false && !stopWhen(text)
             }
             if (result == LlamaNative.RESULT_TOO_LONG) {
                 // Drop the oldest turn after the system prompt and try again.

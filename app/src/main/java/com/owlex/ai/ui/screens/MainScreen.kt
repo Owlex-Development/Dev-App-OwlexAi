@@ -206,7 +206,7 @@ fun MainScreen(
                     onManageModels = { onOpenApp("models") }
                 )
                 Tab.Apps.ordinal -> AppsPage(apps.filter { it.id != pinnedId }, pinnedId, { onOpenApp(it.id) }, ::moveFirst, ::togglePin)
-                else -> pinned?.let { AppContent(it, onManageModels = { onOpenApp("models") }) }
+                else -> pinned?.let { AppContent(it, onManageModels = { onOpenApp("models") }, onOpenApp = onOpenApp) }
             }
         }
 
@@ -239,10 +239,11 @@ private val Tab.title: String
 
 /** An app's own page. Also shown, with its top bar, as a separate screen from the Apps grid. */
 @Composable
-fun AppContent(app: AppEntry, onManageModels: () -> Unit) {
+fun AppContent(app: AppEntry, onManageModels: () -> Unit, onOpenApp: (String) -> Unit = {}) {
     when (app.id) {
         "models" -> ModelsContent()
-        "terminal" -> TerminalContent()
+        "terminal" -> TerminalContent(onOpenLinux = { onOpenApp("linux") })
+        "linux" -> LinuxContent(onOpenTerminal = { onOpenApp("terminal") })
         "sidechat" -> ConversationPage(
             chat = Chats.side,
             emptyHint = "Ask about anything in your chat with Owly: a word, an idea, a step you didn't get.",

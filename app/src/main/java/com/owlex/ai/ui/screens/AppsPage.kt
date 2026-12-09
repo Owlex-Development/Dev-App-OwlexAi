@@ -55,6 +55,7 @@ data class AppEntry(val id: String, val name: String, val color: Color, val icon
 val APPS = listOf(
     AppEntry("models", "Models", OwlexColors.Orange, Iconsax.Cpu),
     AppEntry("sidechat", "Side chat", OwlexColors.Cobalt, Iconsax.MessageText),
+    AppEntry("linux", "Linux", OwlexColors.Green, Iconsax.Driver),
     AppEntry("terminal", "Terminal", OwlexColors.Graphite, Iconsax.Terminal),
     AppEntry("files", "Files", OwlexColors.Sky, Iconsax.Folder),
     AppEntry("mcp", "MCP", OwlexColors.Purple, Iconsax.Hierarchy),

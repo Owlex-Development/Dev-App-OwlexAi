@@ -5,6 +5,8 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.owlex.ai.AppLog
+import com.owlex.ai.linux.Distro
+import com.owlex.ai.linux.LinuxEnv
 import com.owlex.ai.models.OfflineModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -14,6 +16,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import java.util.concurrent.atomic.AtomicReference
 
 data class ChatMessage(
     val id: Long,
@@ -24,7 +27,9 @@ data class ChatMessage(
     /** A note from the app (no model, an error), not a real reply: left out of the history. */
     val note: Boolean = false,
     /** Model and speed of a finished reply, shown under it. */
-    val stats: String? = null
+    val stats: String? = null,
+    /** Output of a Linux command the model ran: sent back to the model as the next turn. */
+    val tool: Boolean = false
 )
 
 /** One conversation: its messages, and sending to the selected on-device model. */
@@ -49,42 +54,78 @@ class ChatController(
         if (busy) return
         val last = messages.lastOrNull() ?: return
         if (last.fromUser) return
-        messages.removeAt(messages.lastIndex)
+        // Everything after the user's last message: replies and command outputs.
+        while (messages.isNotEmpty() && !messages.last().fromUser) messages.removeAt(messages.lastIndex)
         reply(model)
     }
 
+    private fun history(): List<LlmEngine.Turn> =
+        listOf(LlmEngine.Turn("system", systemPrompt())) +
+            messages.filter { !it.note && !it.streaming }.map {
+                when {
+                    it.tool -> LlmEngine.Turn("user", "Output of your command:\n" + it.text)
+                    it.fromUser -> LlmEngine.Turn("user", it.text)
+                    else -> LlmEngine.Turn("assistant", it.text)
+                }
+            }
+
     private fun reply(model: OfflineModel?) {
-        val replyId = System.nanoTime()
         if (model == null) {
             messages += ChatMessage(
-                replyId, fromUser = false, note = true,
+                System.nanoTime(), fromUser = false, note = true,
                 text = "No model yet. Download one on the Models page (Apps → Models), then pick it below."
             )
             return
         }
-        val history = listOf(LlmEngine.Turn("system", systemPrompt())) +
-            messages.filter { !it.note }.map {
-                LlmEngine.Turn(if (it.fromUser) "user" else "assistant", it.text)
-            }
-        messages += ChatMessage(replyId, fromUser = false, text = "", streaming = true)
         job = scope.launch {
             busy = true
             try {
                 LlmEngine.ensureLoaded(model)
-                val stats = LlmEngine.generate(history) { text ->
-                    scope.launch { update(replyId) { it.copy(text = text) } }
+                // The model may run Linux commands: write, run what it asked, write again.
+                for (step in 0 until MAX_COMMANDS + 1) {
+                    val linux = linuxAccess()
+                    val replyId = System.nanoTime()
+                    messages += ChatMessage(replyId, fromUser = false, text = "", streaming = true)
+                    val latest = AtomicReference("")
+                    val stats = LlmEngine.generate(
+                        history(),
+                        stopWhen = { linux != null && RUN_BLOCK.containsMatchIn(it) }
+                    ) { text ->
+                        latest.set(text)
+                        // Updates still queued after the reply ended must not undo its final text.
+                        scope.launch { update(replyId) { if (it.streaming) it.copy(text = text) else it } }
+                    }
+                    val written = latest.get()
+                    val command = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
+                    // Keep the reply up to the end of the command block: what follows is made up.
+                    val shown = command?.let { written.substring(0, it.range.last + 1) } ?: written
+                    update(replyId) { it.copy(text = shown, streaming = false, stats = "${model.name} · $stats") }
+                    if (command == null) break
+
+                    val toolId = System.nanoTime()
+                    messages += ChatMessage(
+                        toolId, fromUser = false, tool = true, streaming = true,
+                        text = "_Running in ${linux!!.name}…_"
+                    )
+                    val result = runCatching { LinuxEnv.run(command.groupValues[1].trim()) }
+                    val text = result.fold(
+                        onSuccess = { r ->
+                            val status = if (r.timedOut) "stopped after the time limit" else "exit code ${r.exitCode}"
+                            "**${linux.name}** · $status\n```text\n${r.output.ifBlank { "(no output)" }.trimEnd()}\n```"
+                        },
+                        onFailure = { "**${linux.name}** · could not run: ${it.message}" }
+                    )
+                    update(toolId) { it.copy(text = text, streaming = false) }
                 }
-                update(replyId) { it.copy(stats = "${model.name} · $stats") }
             } catch (e: CancellationException) {
                 AppLog.i(TAG, "$name: reply stopped")
             } catch (e: Exception) {
                 AppLog.e(TAG, "$name: reply failed", e)
-                update(replyId) {
-                    it.copy(text = it.text.ifEmpty { "Something went wrong: ${e.message}" }, note = it.text.isEmpty())
-                }
+                messages += ChatMessage(System.nanoTime(), fromUser = false, note = true, text = "Something went wrong: ${e.message}")
             } finally {
                 withContext(Dispatchers.Main.immediate + NonCancellable) {
-                    update(replyId) { it.copy(streaming = false) }
+                    messages.indices.forEach { i -> if (messages[i].streaming) messages[i] = messages[i].copy(streaming = false) }
+                    messages.removeAll { !it.fromUser && !it.tool && it.text.isEmpty() }
                     busy = false
                 }
             }
@@ -113,7 +154,26 @@ class ChatController(
 
     private companion object {
         const val TAG = "Chat"
+        /** Commands the model may run for one message before it has to answer. */
+        const val MAX_COMMANDS = 12
+        /** A command for Linux: a fenced block marked run. */
+        val RUN_BLOCK = Regex("```run[ \\t]*\\n([\\s\\S]*?)\\n?```")
     }
+}
+
+/** The Linux the model may use now, or null when it may not. */
+internal fun linuxAccess(): Distro? = LinuxEnv.modelDistro()
+
+/** Tells the model about its Linux, when it has one. */
+internal fun linuxPrompt(): String {
+    val d = linuxAccess() ?: return ""
+    return "\n\nYou have full control of a real ${d.name} Linux system running on this phone (ARM64, " +
+        "you are root, network access works, package manager: ${d.installHint.substringBefore(' ')}). " +
+        "To run a shell command, write it in a fenced code block marked run, then stop and wait:\n" +
+        "```run\nls -la /root\n```\n" +
+        "The app runs it and sends you its output; then continue. Run one block at a time. " +
+        "Use it freely whenever it helps: install packages, write and run code, check facts, work with files. " +
+        "Do not invent outputs. Commands are not interactive (use -y flags), and each one starts in /root."
 }
 
 /** The app's two conversations: the main chat and the side chat that explains it. */
@@ -126,7 +186,8 @@ object Chats {
     val main = ChatController("main", scope) {
         "You are Owly, a helpful assistant in the OwlexAi app, running offline on the user's phone. " +
             "Answer in the language the user writes in. Be clear and concise. Format answers with " +
-            "Markdown when it helps: headings, lists, tables, and fenced code blocks with the language."
+            "Markdown when it helps: headings, lists, tables, and fenced code blocks with the language." +
+            linuxPrompt()
     }
 
     val side: ChatController = ChatController("side", scope) {
