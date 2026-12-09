@@ -151,7 +151,7 @@ fun ModelTerminalScreen(envKey: String, onBack: () -> Unit, onOpenTerminal: (Lin
                 withStyle(SpanStyle(color = PromptColor)) { append("root@${term.env.distro.id}:${LinuxEnv.shortCwd(term.cwd)}# ") }
                 append(term.command.trimEnd())
                 append('\n')
-                if (term.live.isNotEmpty()) append(term.live.trimEnd()).append('\n')
+                if (term.live.isNotEmpty()) { append(term.live.trimEnd()); append("\n") }
                 withStyle(SpanStyle(color = Dim)) { append("▌") }
             }
             if (term == null || (term.history.isEmpty() && term.command == null)) {
