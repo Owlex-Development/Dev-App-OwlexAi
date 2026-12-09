@@ -89,7 +89,8 @@ fun MainScreen(
     onOpenLog: () -> Unit,
     onCheckUpdates: () -> Unit,
     onOpenApp: (String) -> Unit,
-    onOpenModelsHelp: () -> Unit
+    onOpenModelsHelp: () -> Unit,
+    onOpenProject: (String) -> Unit
 ) {
     val scope = rememberCoroutineScope()
     val focus = LocalFocusManager.current
@@ -199,7 +200,13 @@ fun MainScreen(
             beyondViewportPageCount = 1
         ) { index ->
             when (index) {
-                Tab.Home.ordinal -> HomePage(updateState, onInstallUpdate, onStartChat = { goTo(Tab.Assistant.ordinal) })
+                Tab.Home.ordinal -> ProjectsHome(
+                    greeting = "${greeting()} 👋",
+                    updateState = updateState,
+                    onInstallUpdate = onInstallUpdate,
+                    onOpenProject = onOpenProject,
+                    onOpenLinux = { onOpenApp("linux") }
+                )
                 Tab.Assistant.ordinal -> ConversationPage(
                     chat = Chats.main,
                     emptyHint = "Start a conversation with Owly",
@@ -354,30 +361,3 @@ private fun greeting(): String = when (Calendar.getInstance().get(Calendar.HOUR_
     else -> "Good evening"
 }
 
-/** Greeting and one card in the middle, like the reference home screen. */
-@Composable
-private fun HomePage(updateState: UpdateManager.State, onInstallUpdate: () -> Unit, onStartChat: () -> Unit) {
-    Column(
-        Modifier.fillMaxSize().padding(horizontal = OwlexSpace.lg),
-        verticalArrangement = Arrangement.Center,
-        horizontalAlignment = Alignment.CenterHorizontally
-    ) {
-        GreetingHeader("${greeting()} 👋", "What are we tackling today?", Modifier.fillMaxWidth())
-        Spacer(Modifier.height(OwlexSpace.xl))
-        when (updateState) {
-            is UpdateManager.State.Ready -> NoticeCard(
-                "🎁", "Update ${updateState.info.versionName} is ready", "Tap to install it now",
-                onClick = onInstallUpdate
-            )
-            is UpdateManager.State.Downloading -> NoticeCard(
-                "⬇️", "Updating OwlexAi", describe(updateState)
-            )
-            else -> NoticeCard(
-                "🦉", "Hi, I'm Owly", "Tap to start a chat",
-                onClick = onStartChat
-            )
-        }
-        // Room for the card stack's shadow below.
-        Spacer(Modifier.height(OwlexSpace.lg))
-    }
-}

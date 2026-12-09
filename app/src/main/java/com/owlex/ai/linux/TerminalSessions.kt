@@ -17,7 +17,9 @@ object TerminalSessions {
     private const val TAG = "Terminal"
     private const val TRANSCRIPT_ROWS = 2000
 
-    class Entry(val session: TerminalSession, val distro: Distro)
+    class Entry(val session: TerminalSession, val env: LinuxEnv.Env) {
+        val distro: Distro get() = env.distro
+    }
 
     val sessions = mutableStateListOf<Entry>()
     var current by mutableIntStateOf(0)
@@ -30,20 +32,21 @@ object TerminalSessions {
 
     fun currentEntry(): Entry? = sessions.getOrNull(current)
 
-    /** Starts a new session in [distro] and makes it current. */
-    fun create(distro: Distro): Entry {
-        val args = LinuxEnv.prootArgs(distro, listOf(LinuxEnv.shellOf(distro), "-l"))
+    /** Starts a new session in [env] and makes it current. */
+    fun create(env: LinuxEnv.Env): Entry {
+        val distro = env.distro
+        val args = LinuxEnv.prootArgs(env, listOf(LinuxEnv.shellOf(env), "-l"))
         val env = LinuxEnv.hostEnv().map { (k, v) -> "$k=$v" } + "TERM=xterm-256color"
         // argv[0] is the program's name; the program itself is args[0].
         val session = TerminalSession(
-            args.first(), LinuxEnv.rootfsOf(distro).path,
+            args.first(), env.rootfs.path,
             (listOf("proot") + args.drop(1)).toTypedArray(),
             env.toTypedArray(), TRANSCRIPT_ROWS, forwarder
         )
-        val entry = Entry(session, distro)
+        val entry = Entry(session, env)
         sessions += entry
         current = sessions.lastIndex
-        AppLog.i(TAG, "Session ${sessions.size} started in ${distro.id}")
+        AppLog.i(TAG, "Session ${sessions.size} started in ${env.key}")
         return entry
     }
 
@@ -61,8 +64,8 @@ object TerminalSessions {
     }
 
     /** Ends every session running in [distroId], before its files are removed. */
-    fun closeAll(distroId: String) {
-        sessions.filter { it.distro.id == distroId }.forEach(::close)
+    fun closeAll(key: String) {
+        sessions.filter { it.env.key == key }.forEach(::close)
     }
 
     /** Forwards every callback to the screen's current [client], if any. */

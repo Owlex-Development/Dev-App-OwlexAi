@@ -16,6 +16,7 @@ class OwlexApp : Application() {
         ModelDownloader.init(this)
         LlmEngine.init(this)
         LinuxEnv.init(this)
+        com.owlex.ai.projects.Projects.init(this)
         Chats.modelId = Settings.chatModel(this)
     }
 }

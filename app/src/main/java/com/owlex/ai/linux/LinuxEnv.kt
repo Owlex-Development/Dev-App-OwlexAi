@@ -46,6 +46,15 @@ object LinuxEnv {
 
     private lateinit var app: Context
 
+    /**
+     * One place things run: a distro's files, either the installed distro itself or a
+     * project's own copy of it. [key] names it (the distro id, or "project-…").
+     */
+    data class Env(val key: String, val distro: Distro, val rootfs: File, val label: String = distro.name)
+
+    /** The installed distro itself, as the Terminal uses it. */
+    fun envOf(d: Distro) = Env(d.id, d, rootfsOf(d))
+
     private val base get() = File(app.filesDir, "linux")
     private fun dirOf(d: Distro) = File(base, d.id)
     fun rootfsOf(d: Distro) = File(dirOf(d), "rootfs")
@@ -79,8 +88,6 @@ object LinuxEnv {
 
     fun selectedDistro(): Distro? = Distros.byId(_selected.value)?.takeIf { isInstalled(it.id) }
 
-    /** The Linux the chat model may use: the selected one, when allowed in the Linux app. */
-    fun modelDistro(): Distro? = if (::app.isInitialized && Settings.linuxForModel(app)) selectedDistro() else null
 
     fun select(id: String) {
         _selected.value = id
@@ -99,7 +106,7 @@ object LinuxEnv {
                 set(d, State.Installing("Finding ${d.name}", 0, 0))
                 val (token, layers) = DockerPull.layers(d.image, d.tag)
                 AppLog.i(TAG, "${d.id}: ${layers.size} layer(s), ${layers.sumOf { it.size } / 1_000_000} MB")
-                val staging = File(dirOf(d), "staging").apply { deleteRecursively(); mkdirs() }
+                val staging = File(dirOf(d), "staging").apply { deleteTree(this); mkdirs() }
                 val total = layers.sumOf { it.size }
                 var done = 0L
                 layers.forEach { layer ->
@@ -122,7 +129,7 @@ object LinuxEnv {
                 }
                 configure(staging)
                 val rootfs = rootfsOf(d)
-                rootfs.deleteRecursively()
+                deleteTree(rootfs)
                 if (!staging.renameTo(rootfs)) error("Could not move the files into place")
                 markerOf(d).writeText(d.id)
                 set(d, State.Installed)
@@ -143,7 +150,7 @@ object LinuxEnv {
         stopModelShell(d.id)
         scope.launch {
             markerOf(d).delete()
-            dirOf(d).deleteRecursively()
+            deleteTree(dirOf(d))
             set(d, State.NotInstalled)
             if (_selected.value == d.id) {
                 _selected.value = installed().firstOrNull()?.id
@@ -151,6 +158,34 @@ object LinuxEnv {
             }
             AppLog.i(TAG, "${d.id} removed")
         }
+    }
+
+    /**
+     * Copies [from]'s files into [to]: a project's own Linux, so what one project installs
+     * or changes stays in it. Links stay links; modes are kept. [onProgress] gets the number
+     * of entries copied so far.
+     */
+    fun copyRootfs(from: File, to: File, onProgress: (Int) -> Unit = {}) {
+        var count = 0
+        fun copy(src: File, dst: File) {
+            val link = readLink(src)
+            when {
+                link != null -> Os.symlink(link, dst.path)
+                src.isDirectory -> {
+                    dst.mkdirs()
+                    src.listFiles()?.forEach { copy(it, File(dst, it.name)) }
+                    runCatching { Os.chmod(dst.path, (Os.stat(src.path).st_mode and 0x1FF) or 0x1C0) }
+                }
+                src.isFile -> {
+                    src.inputStream().use { input -> dst.outputStream().use { input.copyTo(it, 65536) } }
+                    runCatching { Os.chmod(dst.path, (Os.stat(src.path).st_mode and 0x1FF) or 0x180) }
+                }
+            }
+            if (++count % 200 == 0) onProgress(count)
+        }
+        deleteTree(to)
+        copy(from, to)
+        onProgress(count)
     }
 
     // -----------------------------------------------------------------------------------
@@ -199,7 +234,7 @@ object LinuxEnv {
             // Layer deletions (whiteouts): ".wh.name" removes name, ".wh..wh..opq" empties the folder.
             if (name.startsWith(".wh.")) {
                 val parent = resolve(target, parentPath, followLast = true)
-                if (name == ".wh..wh..opq") parent.listFiles()?.forEach { it.deleteRecursively() }
+                if (name == ".wh..wh..opq") parent.listFiles()?.forEach(::deleteTree)
                 else File(parent, name.removePrefix(".wh.")).let { gone -> deleteAny(gone) }
                 return@forEach
             }
@@ -237,9 +272,18 @@ object LinuxEnv {
         dirModes.forEach { (dir, mode) -> runCatching { Os.chmod(dir.path, (mode and 0x1FF) or 0x1C0) } }
     }
 
+    /**
+     * Deletes [file] and what is under it without following links: a distro's absolute
+     * links (/bin/sh → /bin/busybox) would otherwise point at the phone's own folders.
+     */
+    fun deleteTree(file: File) {
+        if (readLink(file) == null && file.isDirectory) file.listFiles()?.forEach(::deleteTree)
+        file.delete()
+    }
+
     /** Deletes a file, a link (not what it points to) or a folder. */
     private fun deleteAny(file: File) {
-        if (readLink(file) != null) file.delete() else if (file.isDirectory) file.deleteRecursively() else file.delete()
+        if (readLink(file) != null) file.delete() else if (file.isDirectory) deleteTree(file) else file.delete()
     }
 
     /** Network names, folders the shells expect, and fixes for running under proot. */
@@ -272,9 +316,9 @@ object LinuxEnv {
     // Running
     // -----------------------------------------------------------------------------------
 
-    /** The shell to start in [d]: bash when it has one. */
-    fun shellOf(d: Distro): String =
-        if (resolve(rootfsOf(d), "bin/bash", followLast = true).isFile) "/bin/bash" else "/bin/sh"
+    /** The shell to start in [env]: bash when it has one. */
+    fun shellOf(env: Env): String =
+        if (resolve(env.rootfs, "bin/bash", followLast = true).isFile) "/bin/bash" else "/bin/sh"
 
     val libDir: String get() = app.applicationInfo.nativeLibraryDir
 
@@ -290,9 +334,9 @@ object LinuxEnv {
         )
     }
 
-    /** proot's arguments to run [command] (argv) inside [d], as root, in /root. */
-    fun prootArgs(d: Distro, command: List<String>, term: String = "xterm-256color"): List<String> {
-        val rootfs = rootfsOf(d).path
+    /** proot's arguments to run [command] (argv) inside [env], as root, in /root. */
+    fun prootArgs(env: Env, command: List<String>, term: String = "xterm-256color"): List<String> {
+        val rootfs = env.rootfs.path
         val binds = mutableListOf("/dev", "/proc", "/sys", "/proc/self/fd:/dev/fd", "$rootfs/tmp:/dev/shm")
         listOf("loadavg", "uptime", "stat", "vmstat").forEach { name ->
             if (!File("/proc/$name").canRead()) binds += "$rootfs/proc-fake/$name:/proc/$name"
@@ -326,7 +370,7 @@ object LinuxEnv {
      * folder, variables and programs started in the background (`nohup … &`) carry over
      * from one command to the next, as in a terminal.
      */
-    private class ModelShell(val distroId: String, val process: Process) {
+    private class ModelShell(val key: String, val process: Process) {
         val buffer = StringBuilder()
         private val lock = Object()
         var cwd = "/root"
@@ -386,58 +430,56 @@ object LinuxEnv {
         fun stop() = runCatching { process.destroyForcibly() }
     }
 
-    private var modelShell: ModelShell? = null
-    private val shellLock = Any()
+    /** One shell per environment: each project keeps its own folder and background programs. */
+    private val modelShells = mutableMapOf<String, ModelShell>()
+    private val shellLocks = mutableMapOf<String, Any>()
+    private fun lockOf(key: String) = synchronized(shellLocks) { shellLocks.getOrPut(key) { Any() } }
 
-    private fun startShell(d: Distro): ModelShell {
-        val process = ProcessBuilder(prootArgs(d, listOf(shellOf(d)), term = "dumb"))
+    private fun startShell(env: Env): ModelShell {
+        val process = ProcessBuilder(prootArgs(env, listOf(shellOf(env)), term = "dumb"))
             .redirectErrorStream(true)
             .also { it.environment().putAll(hostEnv()) }
             .start()
-        val shell = ModelShell(d.id, process)
+        val shell = ModelShell(env.key, process)
         shell.send("printf '\\n%s %s\\n' __OWLEXAI_PID \$\$\n")
         val (_, pid) = shell.await("__OWLEXAI_PID", System.currentTimeMillis() + 15_000)
         shell.pid = pid?.trim()?.toIntOrNull() ?: -1
-        AppLog.i(TAG, "Model shell started in ${d.id}, pid ${shell.pid}")
+        AppLog.i(TAG, "Model shell started in ${env.key}, pid ${shell.pid}")
         return shell
     }
 
-    /** Ends the model's shell (and what it started in the background) in [distroId], or any. */
-    fun stopModelShell(distroId: String? = null) = synchronized(shellLock) {
-        val shell = modelShell ?: return@synchronized
-        if (distroId == null || shell.distroId == distroId) {
-            shell.stop()
-            modelShell = null
-        }
+    /** Ends the model's shell in [key] (and what it started in the background). */
+    fun stopModelShell(key: String) {
+        synchronized(shellLocks) { modelShells.remove(key) }?.stop()
     }
 
-    /** The folder the model's next command starts in. */
-    fun modelCwd(): String = modelShell?.takeIf { it.alive }?.cwd ?: "/root"
+    /** The folder the model's next command in [key] starts in. */
+    fun modelCwd(key: String): String = synchronized(shellLocks) { modelShells[key] }?.takeIf { it.alive }?.cwd ?: "/root"
 
     /**
      * Runs [command] in the model's shell of the selected distro and returns what it printed
      * (stdout and stderr, cut to [maxChars]). After [timeoutSeconds] the shell is restarted.
      */
-    suspend fun run(command: String, timeoutSeconds: Long = 60, maxChars: Int = 6000): CommandResult =
+    suspend fun run(env: Env, command: String, timeoutSeconds: Long = 60, maxChars: Int = 6000): CommandResult =
         withContext(Dispatchers.IO) {
-            val d = selectedDistro() ?: error("No Linux is installed. Install one from Apps → Linux.")
-            AppLog.i(TAG, "Model runs in ${d.id}: ${command.take(200)}")
-            synchronized(shellLock) {
-                var shell = modelShell
-                if (shell == null || !shell.alive || shell.distroId != d.id) {
+            if (!env.rootfs.isDirectory) error("This project's Linux is missing.")
+            AppLog.i(TAG, "Model runs in ${env.key}: ${command.take(200)}")
+            synchronized(lockOf(env.key)) {
+                var shell = synchronized(shellLocks) { modelShells[env.key] }
+                if (shell == null || !shell.alive) {
                     shell?.stop()
-                    shell = startShell(d)
-                    modelShell = shell
+                    shell = startShell(env)
+                    synchronized(shellLocks) { modelShells[env.key] = shell }
                 }
                 // The command goes in a file and is sourced, so cd and variables change the shell itself.
                 val id = System.nanoTime().toString(36)
-                val script = File(rootfsOf(d), "tmp/.owlexai-$id.sh")
+                val script = File(env.rootfs, "tmp/.owlexai-$id.sh")
                 script.parentFile?.mkdirs()
                 script.writeText(command + "\n")
                 val marker = "__OWLEXAI_DONE_$id"
                 shell.send(
                     // Checked first: a syntax error in a sourced file would end the shell itself.
-                    "if ${shellOf(d)} -n /tmp/.owlexai-$id.sh 2>&1; then . /tmp/.owlexai-$id.sh < /dev/null 2>&1; " +
+                    "if ${shellOf(env)} -n /tmp/.owlexai-$id.sh 2>&1; then . /tmp/.owlexai-$id.sh < /dev/null 2>&1; " +
                         "__owlexai_status=\$?; else __owlexai_status=2; fi; rm -f /tmp/.owlexai-$id.sh\n" +
                         "printf '\\n%s %s %s\\n' '$marker' \"\$__owlexai_status\" \"\$PWD\"\n"
                 )
@@ -462,7 +504,7 @@ object LinuxEnv {
                     // Still stuck, or the shell exited: start over next time.
                     if (!shell.alive) code = runCatching { shell.process.exitValue() }.getOrDefault(-1)
                     shell.stop()
-                    modelShell = null
+                    synchronized(shellLocks) { if (modelShells[env.key] === shell) modelShells.remove(env.key) }
                     script.delete()
                 }
                 var text = raw.removeSuffix("\n")
@@ -471,6 +513,9 @@ object LinuxEnv {
                     "nohup CMD > out.log 2>&1 & — and never use tail -f, editors or other interactive programs.]"
                 else if (timedOut) text += "\n[Stopped: still running after $timeoutSeconds s; the shell was restarted in /root.]"
                 else if (tail == null) text += "\n[The shell exited; the next command starts a new one in /root.]"
+                if (tail != null && !timedOut && BACKGROUND.containsMatchIn(command) && shell.pid > 0) {
+                    text += "\n" + backgroundReport(env, shell, before, command)
+                }
                 val cut = if (text.length > maxChars) "… (first part cut)\n" + text.takeLast(maxChars) else text
                 AppLog.i(TAG, "Command finished: exit $code, ${raw.length} chars${if (timedOut) ", timed out" else ""}, in ${shell.cwd}")
                 // proot's own notices are not the command's output.
@@ -480,6 +525,33 @@ object LinuxEnv {
                 CommandResult(code, shown, timedOut, if (tail != null) shell.cwd else "/root")
             }
         }
+
+    /** A command that ends by sending a program to the background: `… &` (not `&&`). */
+    private val BACKGROUND = Regex("""(^|[^&])&\s*$""")
+    private val LOG_FILE = Regex(""">>?\s*([^\s&|;<>]+)""")
+
+    /**
+     * Two seconds after a program went to the background: whether it still runs, and else
+     * the end of its log, so the model does not report a server that already crashed.
+     */
+    private fun backgroundReport(env: Env, shell: ModelShell, before: Set<Int>, command: String): String {
+        Thread.sleep(2_000)
+        val alive = (childrenOf(shell.pid) - before).filter { File("/proc/$it").exists() }
+        if (alive.isNotEmpty()) {
+            val names = alive.joinToString(", ") { pid ->
+                val cmd = runCatching { File("/proc/$pid/cmdline").readText().replace('\u0000', ' ').trim() }.getOrDefault("")
+                "PID $pid" + if (cmd.isNotEmpty()) " ($cmd)" else ""
+            }
+            return "[Background: still running after 2 s — $names. Check it works (e.g. curl) before saying so.]"
+        }
+        val log = LOG_FILE.findAll(command).map { it.groupValues[1] }.lastOrNull { it != "/dev/null" && it != "&1" }
+        val tail = log?.let { name ->
+            val path = if (name.startsWith("/")) name else "${shell.cwd.trimEnd('/')}/$name"
+            runCatching { resolve(env.rootfs, path, followLast = true).readLines().takeLast(15).joinToString("\n") }.getOrNull()
+        }
+        return "[Background: the program already exited within 2 s, so it is NOT running." +
+            (if (tail.isNullOrBlank()) "" else " Last lines of $log:\n$tail\n") + "]"
+    }
 
     /** The processes whose parent is [pid], read from /proc (an app sees its own). */
     private fun childrenOf(pid: Int): Set<Int> =

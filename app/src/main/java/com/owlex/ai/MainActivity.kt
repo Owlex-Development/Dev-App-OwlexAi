@@ -1,5 +1,8 @@
 package com.owlex.ai
 
+import androidx.compose.runtime.remember
+import com.owlex.ai.ui.screens.ProjectScreen
+import com.owlex.ai.linux.LinuxEnv
 import android.content.ActivityNotFoundException
 import android.graphics.Color
 import android.os.Build
@@ -32,7 +35,7 @@ import com.owlex.ai.ui.theme.ThemeMode
 import com.owlex.ai.update.UpdateManager
 
 /** Main holds Home, Chat and Apps; the other screens open from its menu and buttons. */
-private enum class Screen { Main, Settings, Models, ModelsHelp, SideChat, DesignSystem, Log, Terminal, Linux }
+private enum class Screen { Main, Settings, Models, ModelsHelp, SideChat, DesignSystem, Log, Terminal, Linux, Project }
 
 class MainActivity : ComponentActivity() {
 
@@ -69,6 +72,10 @@ class MainActivity : ComponentActivity() {
                 // A small back stack: Log opens from Main, Settings or Design System.
                 var stack by rememberSaveable { mutableStateOf(listOf(Screen.Main)) }
                 val updateState by UpdateManager.state.collectAsState()
+                // The project open on the Project screen, and the Linux the Terminal opens in
+                // (a project's own, or null for the Linux in use).
+                var projectId by rememberSaveable { mutableStateOf<String?>(null) }
+                var terminalEnv by remember { mutableStateOf<LinuxEnv.Env?>(null) }
 
                 // Keeps each screen's state (the tab you were on, scroll positions) while
                 // another screen is on top, so back returns to exactly where you were.
@@ -94,12 +101,19 @@ class MainActivity : ComponentActivity() {
                                 when (id) {
                                     "models" -> open(Screen.Models)
                                     "sidechat" -> open(Screen.SideChat)
-                                    "terminal" -> open(Screen.Terminal)
+                                    "terminal" -> { terminalEnv = null; open(Screen.Terminal) }
                                     "linux" -> open(Screen.Linux)
                                     else -> Toast.makeText(this, "Coming soon", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            onOpenModelsHelp = { open(Screen.ModelsHelp) }
+                            onOpenModelsHelp = { open(Screen.ModelsHelp) },
+                            onOpenProject = { id -> projectId = id; open(Screen.Project) }
+                        )
+                        Screen.Project -> ProjectScreen(
+                            projectId = projectId.orEmpty(),
+                            onBack = ::back,
+                            onOpenTerminal = { env -> terminalEnv = env; open(Screen.Terminal) },
+                            onManageModels = { open(Screen.Models) }
                         )
                         Screen.Models -> ModelsScreen(onBack = ::back, onHelp = { open(Screen.ModelsHelp) })
                         Screen.ModelsHelp -> ModelsHelpScreen(onBack = ::back)
@@ -127,8 +141,8 @@ class MainActivity : ComponentActivity() {
                             onBack = ::back
                         )
                         Screen.Log -> LogScreen(onBack = ::back)
-                        Screen.Terminal -> TerminalScreen(onBack = ::back, onOpenLinux = { open(Screen.Linux) })
-                        Screen.Linux -> LinuxScreen(onBack = ::back, onOpenTerminal = { open(Screen.Terminal) })
+                        Screen.Terminal -> TerminalScreen(onBack = ::back, onOpenLinux = { open(Screen.Linux) }, env = terminalEnv)
+                        Screen.Linux -> LinuxScreen(onBack = ::back, onOpenTerminal = { terminalEnv = null; open(Screen.Terminal) })
                     }
                 }
             }

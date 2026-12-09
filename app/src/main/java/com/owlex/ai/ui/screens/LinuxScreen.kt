@@ -76,7 +76,6 @@ fun LinuxContent(onOpenTerminal: () -> Unit) {
     val context = LocalContext.current
     val states by LinuxEnv.states.collectAsState()
     val selected by LinuxEnv.selected.collectAsState()
-    var forModel by remember { mutableStateOf(Settings.linuxForModel(context)) }
     var confirmRemove by remember { mutableStateOf<Distro?>(null) }
 
     LazyColumn(
@@ -87,44 +86,7 @@ fun LinuxContent(onOpenTerminal: () -> Unit) {
         verticalArrangement = Arrangement.spacedBy(OwlexSpace.md)
     ) {
         item {
-            HintText("Each Linux runs inside OwlexAi without root. Install one, then open the Terminal.")
-        }
-        item {
-            Row(
-                Modifier
-                    .fillMaxWidth()
-                    .softShadow(OwlexRadius.CardShape, 6.dp)
-                    .clip(OwlexRadius.CardShape)
-                    .background(OwlexColors.Surface)
-                    .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.CardShape)
-                    .padding(OwlexSpace.md),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Icon(Iconsax.MagicStar, null, Modifier.size(24.dp), tint = OwlexColors.Icon)
-                Spacer(Modifier.size(OwlexSpace.sm))
-                Column(Modifier.weight(1f)) {
-                    Text("Owly can use Linux", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
-                    Text(
-                        "The chat model runs any command it needs in the Linux in use, as root, without asking",
-                        style = OwlexType.Hint,
-                        color = OwlexColors.TextTertiary
-                    )
-                }
-                Switch(
-                    checked = forModel,
-                    onCheckedChange = {
-                        forModel = it
-                        Settings.setLinuxForModel(context, it)
-                    },
-                    colors = SwitchDefaults.colors(
-                        checkedThumbColor = OwlexColors.OnPrimary,
-                        checkedTrackColor = OwlexColors.Primary,
-                        uncheckedThumbColor = OwlexColors.IconMuted,
-                        uncheckedTrackColor = OwlexColors.Fill,
-                        uncheckedBorderColor = OwlexColors.Border
-                    )
-                )
-            }
+            HintText("Each Linux runs inside OwlexAi without root. Every project gets its own copy of the one you pick, so projects never mix.")
         }
         items(Distros.all, key = { it.id }) { distro ->
             DistroCard(

@@ -87,7 +87,7 @@ private val KeyPressed = Color(0xFF7F7F7F)
 
 /** The terminal as its own full-screen page, opened from the Apps grid or the menu. */
 @Composable
-fun TerminalScreen(onBack: () -> Unit, onOpenLinux: () -> Unit) {
+fun TerminalScreen(onBack: () -> Unit, onOpenLinux: () -> Unit, env: LinuxEnv.Env? = null) {
     // White status bar icons on the black page, as in Termux.
     val view = LocalView.current
     DisposableEffect(Unit) {
@@ -111,7 +111,7 @@ fun TerminalScreen(onBack: () -> Unit, onOpenLinux: () -> Unit) {
             .navigationBarsPadding()
             .imePadding()
     ) {
-        TerminalContent(onOpenLinux, onExit = onBack)
+        TerminalContent(onOpenLinux, onExit = onBack, env = env)
     }
 }
 
@@ -120,12 +120,13 @@ fun TerminalScreen(onBack: () -> Unit, onOpenLinux: () -> Unit) {
  * the sessions drawer from the left edge. Also shown when Terminal is pinned to the tab bar.
  */
 @Composable
-fun TerminalContent(onOpenLinux: () -> Unit, onExit: (() -> Unit)? = null) {
+fun TerminalContent(onOpenLinux: () -> Unit, onExit: (() -> Unit)? = null, env: LinuxEnv.Env? = null) {
     val selected by LinuxEnv.selected.collectAsState()
     val states by LinuxEnv.states.collectAsState()
-    val distro = Distros.byId(selected)?.takeIf { states[it.id] == LinuxEnv.State.Installed }
-    LaunchedEffect(Unit) { AppLog.i("Terminal", "Opened with ${distro?.id ?: "no Linux"}") }
-    if (distro == null) {
+    // A project's own Linux when opened from a project; else the Linux in use.
+    val target = env ?: Distros.byId(selected)?.takeIf { states[it.id] == LinuxEnv.State.Installed }?.let(LinuxEnv::envOf)
+    LaunchedEffect(Unit) { AppLog.i("Terminal", "Opened with ${target?.key ?: "no Linux"}") }
+    if (target == null) {
         Column(
             Modifier.fillMaxSize().background(TermBlack).padding(24.dp),
             verticalArrangement = Arrangement.Center,
@@ -144,11 +145,11 @@ fun TerminalContent(onOpenLinux: () -> Unit, onExit: (() -> Unit)? = null) {
         }
         return
     }
-    Termux(distro, onOpenLinux, onExit)
+    Termux(target, onOpenLinux, onExit)
 }
 
 @Composable
-private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, onExit: (() -> Unit)?) {
+private fun Termux(env: LinuxEnv.Env, onOpenLinux: () -> Unit, onExit: (() -> Unit)?) {
     val context = LocalContext.current
     val density = LocalDensity.current
     val scope = rememberCoroutineScope()
@@ -159,12 +160,12 @@ private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, o
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
     var fontPx by remember { mutableIntStateOf(with(density) { 12.dp.toPx() }.roundToInt().let { it - it % 2 }) }
 
-    if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(distro)
-    // Another Linux was picked: go to one of its sessions, or start one.
-    LaunchedEffect(distro.id) {
-        if (TerminalSessions.currentEntry()?.distro?.id != distro.id) {
-            val existing = TerminalSessions.sessions.indexOfFirst { it.distro.id == distro.id }
-            if (existing >= 0) TerminalSessions.select(existing) else TerminalSessions.create(distro)
+    if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(env)
+    // Another Linux or project: go to one of its sessions, or start one.
+    LaunchedEffect(env.key) {
+        if (TerminalSessions.currentEntry()?.env?.key != env.key) {
+            val existing = TerminalSessions.sessions.indexOfFirst { it.env.key == env.key }
+            if (existing >= 0) TerminalSessions.select(existing) else TerminalSessions.create(env)
         }
     }
     val entry = TerminalSessions.currentEntry()
@@ -178,7 +179,7 @@ private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, o
     fun closeSession(session: TerminalSession) {
         TerminalSessions.sessions.firstOrNull { it.session === session }?.let(TerminalSessions::close)
         if (TerminalSessions.sessions.isEmpty()) {
-            if (onExit != null) onExit() else TerminalSessions.create(distro)
+            if (onExit != null) onExit() else TerminalSessions.create(env)
         }
     }
 
@@ -289,7 +290,7 @@ private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, o
                         Modifier.fillMaxWidth().padding(start = 16.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("${distro.name}", Modifier.weight(1f), color = KeyText.copy(alpha = 0.7f), fontSize = 13.sp)
+                        Text(env.label, Modifier.weight(1f), color = KeyText.copy(alpha = 0.7f), fontSize = 13.sp)
                         Box(
                             Modifier.size(44.dp).clickable { scope.launch { drawer.close() }; onOpenLinux() },
                             contentAlignment = Alignment.Center
@@ -301,7 +302,7 @@ private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, o
                             val title = item.session.title?.takeIf { it.isNotBlank() } ?: "~"
                             SessionRow(
                                 "[${index + 1}] $title${if (t < 0) "" else ""}",
-                                item.distro.name,
+                                item.env.label,
                                 selected = index == TerminalSessions.current,
                                 onClick = {
                                     TerminalSessions.select(index)
@@ -310,7 +311,7 @@ private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, o
                                 onLongClick = {
                                     TerminalSessions.close(item)
                                     Toast.makeText(context, "Session closed", Toast.LENGTH_SHORT).show()
-                                    if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(distro)
+                                    if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(env)
                                 }
                             )
                         }
@@ -321,8 +322,7 @@ private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, o
                             showKeyboard()
                         }
                         DrawerButton("NEW SESSION", Modifier.weight(1f)) {
-                            val current = LinuxEnv.selectedDistro() ?: distro
-                            TerminalSessions.create(current)
+                            TerminalSessions.create(env)
                             scope.launch { drawer.close() }
                         }
                     }

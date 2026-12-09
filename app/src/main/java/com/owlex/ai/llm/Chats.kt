@@ -5,7 +5,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.owlex.ai.AppLog
-import com.owlex.ai.linux.Distro
+import java.io.File
 import com.owlex.ai.linux.LinuxEnv
 import com.owlex.ai.models.OfflineModel
 import kotlinx.coroutines.CancellationException
@@ -43,6 +43,10 @@ data class ChatMessage(
 class ChatController(
     private val name: String,
     private val scope: CoroutineScope,
+    /** The Linux this conversation works in (a project's own), or null for none. */
+    private val linux: () -> LinuxEnv.Env? = { null },
+    /** Where the messages are kept between launches, or null to keep them in memory only. */
+    private val store: File? = null,
     private val systemPrompt: () -> String
 ) {
     val messages = mutableStateListOf<ChatMessage>()
@@ -50,9 +54,21 @@ class ChatController(
         private set
     private var job: Job? = null
 
+    init {
+        store?.let { file -> runCatching { messages += ChatStore.read(file) }.onFailure { AppLog.e(TAG, "$name: could not read the chat", it) } }
+    }
+
+    /** Writes the finished messages to [store]. */
+    private fun save() {
+        val file = store ?: return
+        val snapshot = messages.filter { !it.streaming }
+        scope.launch(Dispatchers.IO) { runCatching { ChatStore.write(file, snapshot) }.onFailure { AppLog.e(TAG, "$name: could not save the chat", it) } }
+    }
+
     fun send(text: String, model: OfflineModel?) {
         if (busy) return
         messages += ChatMessage(System.nanoTime(), fromUser = true, text = text)
+        save()
         reply(model)
     }
 
@@ -90,7 +106,7 @@ class ChatController(
                 LlmEngine.ensureLoaded(model)
                 // The model may run Linux commands: write, run what it asked, write again.
                 for (step in 0 until MAX_COMMANDS + 1) {
-                    val linux = linuxAccess()
+                    val linux = linux()
                     val replyId = System.nanoTime()
                     messages += ChatMessage(replyId, fromUser = false, text = "", streaming = true)
                     val latest = AtomicReference("")
@@ -113,9 +129,9 @@ class ChatController(
                     val script = command.groupValues[1].trim()
                     messages += ChatMessage(
                         toolId, fromUser = false, tool = true, streaming = true,
-                        text = "", command = script, distro = linux!!.name, cwd = LinuxEnv.modelCwd()
+                        text = "", command = script, distro = linux!!.distro.name, cwd = LinuxEnv.modelCwd(linux.key)
                     )
-                    val result = runCatching { LinuxEnv.run(script) }
+                    val result = runCatching { LinuxEnv.run(linux, script) }
                     result.fold(
                         onSuccess = { r ->
                             val status = if (r.timedOut) "stopped after the time limit" else "exit code ${r.exitCode}"
@@ -143,6 +159,7 @@ class ChatController(
                     messages.indices.forEach { i -> if (messages[i].streaming) messages[i] = messages[i].copy(streaming = false) }
                     messages.removeAll { !it.fromUser && !it.tool && it.text.isEmpty() }
                     busy = false
+                    save()
                 }
             }
         }
@@ -155,6 +172,7 @@ class ChatController(
     fun clear() {
         stop()
         messages.clear()
+        save()
     }
 
     private fun update(id: Long, change: (ChatMessage) -> ChatMessage) {
@@ -177,12 +195,9 @@ class ChatController(
     }
 }
 
-/** The Linux the model may use now, or null when it may not. */
-internal fun linuxAccess(): Distro? = LinuxEnv.modelDistro()
-
-/** Tells the model about its Linux, when it has one. */
-internal fun linuxPrompt(): String {
-    val d = linuxAccess() ?: return ""
+/** Tells the model about the project's Linux. */
+internal fun linuxPrompt(env: LinuxEnv.Env): String {
+    val d = env.distro
     return "\n\nYou have full control of a real ${d.name} Linux system running on this phone (ARM64, " +
         "you are root, network access works, package manager: ${d.installHint.substringBefore(' ')}). " +
         "To run a shell command, write it in a fenced code block marked run, then stop and wait:\n" +
@@ -193,7 +208,7 @@ internal fun linuxPrompt(): String {
         "carry over to the next command; it starts in /root. Commands are not interactive (use -y flags). " +
         "A command that runs for more than 60 seconds is stopped, so start servers and other long programs " +
         "in the background with their output in a file, e.g. `nohup python3 app.py > app.log 2>&1 &`, " +
-        "then check them with `sleep 2; cat app.log` or curl. Never use interactive programs (nano, vi, " +
+        "then check them with curl before saying they work (the app also tells you if the program exited). Never use interactive programs (nano, vi, " +
         "less, top, tail -f, python without a script): they hang. Install Python packages with the " +
         "package manager (e.g. apk add py3-flask) or inside a venv. If a command fails, read the error and " +
         "change the approach instead of repeating it. Write files with cat and a heredoc:\n" +
@@ -207,11 +222,10 @@ object Chats {
     /** The model picked in the composer (shared by both chats); saved in Settings. */
     var modelId by mutableStateOf<String?>(null)
 
-    val main = ChatController("main", scope) {
+    val main = ChatController("main", scope, store = null) {
         "You are Owly, a helpful assistant in the OwlexAi app, running offline on the user's phone. " +
             "Answer in the language the user writes in. Be clear and concise. Format answers with " +
-            "Markdown when it helps: headings, lists, tables, and fenced code blocks with the language." +
-            linuxPrompt()
+            "Markdown when it helps: headings, lists, tables, and fenced code blocks with the language."
     }
 
     val side: ChatController = ChatController("side", scope) {
