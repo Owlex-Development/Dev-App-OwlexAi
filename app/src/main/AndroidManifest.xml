@@ -8,6 +8,7 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
 
     <application
+        android:networkSecurityConfig="@xml/network_security"
         android:name=".OwlexApp"
         android:allowBackup="false"
         android:enableOnBackInvokedCallback="true"
