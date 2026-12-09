@@ -330,6 +330,8 @@ object LinuxEnv {
         val buffer = StringBuilder()
         private val lock = Object()
         var cwd = "/root"
+        /** The shell's own process id (proot does not hide it), to stop what it runs. */
+        var pid = -1
 
         init {
             Thread {
@@ -392,8 +394,12 @@ object LinuxEnv {
             .redirectErrorStream(true)
             .also { it.environment().putAll(hostEnv()) }
             .start()
-        AppLog.i(TAG, "Model shell started in ${d.id}")
-        return ModelShell(d.id, process)
+        val shell = ModelShell(d.id, process)
+        shell.send("printf '\\n%s %s\\n' __OWLEXAI_PID \$\$\n")
+        val (_, pid) = shell.await("__OWLEXAI_PID", System.currentTimeMillis() + 15_000)
+        shell.pid = pid?.trim()?.toIntOrNull() ?: -1
+        AppLog.i(TAG, "Model shell started in ${d.id}, pid ${shell.pid}")
+        return shell
     }
 
     /** Ends the model's shell (and what it started in the background) in [distroId], or any. */
@@ -435,22 +441,35 @@ object LinuxEnv {
                         "__owlexai_status=\$?; else __owlexai_status=2; fi; rm -f /tmp/.owlexai-$id.sh\n" +
                         "printf '\\n%s %s %s\\n' '$marker' \"\$__owlexai_status\" \"\$PWD\"\n"
                 )
-                val (raw, tail) = shell.await(marker, System.currentTimeMillis() + timeoutSeconds * 1000)
+                val before = if (shell.pid > 0) childrenOf(shell.pid) else emptySet()
+                var (raw, tail) = shell.await(marker, System.currentTimeMillis() + timeoutSeconds * 1000)
                 val timedOut = tail == null && shell.alive
+                if (timedOut && shell.pid > 0) {
+                    // Stop only what this command started; the shell keeps its folder, its
+                    // variables and the programs running in the background.
+                    val started = childrenOf(shell.pid) - before
+                    started.forEach(::killTree)
+                    AppLog.i(TAG, "Stopped ${started.size} stuck process(es)")
+                    val (more, end) = shell.await(marker, System.currentTimeMillis() + 5_000)
+                    raw += more
+                    tail = end
+                }
                 var code = -1
                 if (tail != null) {
                     code = tail.substringBefore(' ').toIntOrNull() ?: -1
                     shell.cwd = tail.substringAfter(' ', "/root").ifBlank { "/root" }
                 } else {
-                    // Stuck (a server in the foreground, a prompt) or the shell exited: start over next time.
+                    // Still stuck, or the shell exited: start over next time.
                     if (!shell.alive) code = runCatching { shell.process.exitValue() }.getOrDefault(-1)
                     shell.stop()
                     modelShell = null
                     script.delete()
                 }
                 var text = raw.removeSuffix("\n")
-                if (timedOut) text += "\n[Still running after $timeoutSeconds s, so it was stopped and the shell restarted. " +
-                    "Start servers and other long programs in the background: nohup CMD > out.log 2>&1 &]"
+                if (timedOut && tail != null) text += "\n[Stopped: still running after $timeoutSeconds s. The shell, its folder " +
+                    "and background programs are kept. Start servers and other long programs in the background: " +
+                    "nohup CMD > out.log 2>&1 & — and never use tail -f, editors or other interactive programs.]"
+                else if (timedOut) text += "\n[Stopped: still running after $timeoutSeconds s; the shell was restarted in /root.]"
                 else if (tail == null) text += "\n[The shell exited; the next command starts a new one in /root.]"
                 val cut = if (text.length > maxChars) "… (first part cut)\n" + text.takeLast(maxChars) else text
                 AppLog.i(TAG, "Command finished: exit $code, ${raw.length} chars${if (timedOut) ", timed out" else ""}, in ${shell.cwd}")
@@ -461,6 +480,21 @@ object LinuxEnv {
                 CommandResult(code, shown, timedOut, if (tail != null) shell.cwd else "/root")
             }
         }
+
+    /** The processes whose parent is [pid], read from /proc (an app sees its own). */
+    private fun childrenOf(pid: Int): Set<Int> =
+        File("/proc").listFiles { f -> f.name.all(Char::isDigit) }.orEmpty().mapNotNull { dir ->
+            val stat = runCatching { File(dir, "stat").readText() }.getOrNull() ?: return@mapNotNull null
+            // "pid (name) state ppid …": the name may hold spaces, so read after the last ')'.
+            val ppid = stat.substringAfterLast(')').trim().split(' ').getOrNull(1)?.toIntOrNull()
+            if (ppid == pid) dir.name.toInt() else null
+        }.toSet()
+
+    /** Kills [pid] and everything under it, children first. */
+    private fun killTree(pid: Int) {
+        childrenOf(pid).forEach(::killTree)
+        runCatching { android.os.Process.sendSignal(pid, 9) }
+    }
 
     private val escapes = Regex("""\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(\u0007|\u001B\\)|\u001B[()][A-Za-z0-9]|\u001B[=>]""")
 

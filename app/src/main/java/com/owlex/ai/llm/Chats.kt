@@ -193,7 +193,10 @@ internal fun linuxPrompt(): String {
         "carry over to the next command; it starts in /root. Commands are not interactive (use -y flags). " +
         "A command that runs for more than 60 seconds is stopped, so start servers and other long programs " +
         "in the background with their output in a file, e.g. `nohup python3 app.py > app.log 2>&1 &`, " +
-        "then check them with `sleep 2; cat app.log` or curl. Write files with cat and a heredoc:\n" +
+        "then check them with `sleep 2; cat app.log` or curl. Never use interactive programs (nano, vi, " +
+        "less, top, tail -f, python without a script): they hang. Install Python packages with the " +
+        "package manager (e.g. apk add py3-flask) or inside a venv. If a command fails, read the error and " +
+        "change the approach instead of repeating it. Write files with cat and a heredoc:\n" +
         "```run\ncat > hello.py <<'EOF'\nprint('hi')\nEOF\n```"
 }
 
