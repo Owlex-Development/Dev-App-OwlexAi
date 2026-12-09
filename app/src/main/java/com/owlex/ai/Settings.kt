@@ -57,6 +57,13 @@ object Settings {
         prefs(context).edit().putString("google_key", key?.trim()).apply()
     }
 
+    /** Gemini models hidden because they are not free on the user's key. */
+    fun geminiHidden(context: Context): Set<String> = prefs(context).getStringSet("gemini_hidden", emptySet()).orEmpty()
+
+    fun setGeminiHidden(context: Context, ids: Set<String>) {
+        prefs(context).edit().putStringSet("gemini_hidden", ids).apply()
+    }
+
     /** The Gemini models the key could use when last checked, as JSON. */
     fun geminiModels(context: Context): String? = prefs(context).getString("gemini_models", null)
 

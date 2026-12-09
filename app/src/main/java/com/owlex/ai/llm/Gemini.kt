@@ -31,11 +31,13 @@ object Gemini {
     data class Model(val id: String, val name: String)
 
     /** Used until the key's own list arrives. */
-    private val DEFAULTS = listOf(
-        Model("gemini-2.5-flash", "Gemini 2.5 Flash"),
-        Model("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
-        Model("gemini-2.5-pro", "Gemini 2.5 Pro")
-    )
+    private val DEFAULTS = listOf(Model("gemini-flash-lite-latest", "Gemini Flash-Lite"), Model("gemini-flash-latest", "Gemini Flash"))
+
+    /**
+     * Text models with no free use (limit 0 in AI Studio's free tier, Dec 2026). Others
+     * found to have none are hidden when Google says so (see [hide]).
+     */
+    private val PAID = Regex("""\b(neon|carbon|argon)\b|-pro\b| pro\b""", RegexOption.IGNORE_CASE)
 
     private lateinit var app: Context
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -67,9 +69,27 @@ object Gemini {
         null
     }
 
+    /** Hides [modelId] from the picker for good: Google said it is not free on this key. */
+    private fun hide(modelId: String) {
+        Settings.setGeminiHidden(app, Settings.geminiHidden(app) + modelId)
+        _models.value = _models.value.filter { it.id != modelId }
+        Settings.setGeminiModels(app, JSONArray(_models.value.map { JSONObject().put("id", it.id).put("name", it.name) }).toString())
+        AppLog.w(TAG, "$modelId has no free use; hidden")
+    }
+
+    /** How many models were hidden as not free. */
+    fun hiddenCount(): Int = Settings.geminiHidden(app).size
+
+    /** Shows the hidden models again (for a key with billing, or a new free tier). */
+    suspend fun unhideAll() {
+        Settings.setGeminiHidden(app, emptySet())
+        runCatching { refresh() }
+    }
+
     fun removeKey() {
         Settings.setGoogleKey(app, null)
         Settings.setGeminiModels(app, null)
+        Settings.setGeminiHidden(app, emptySet())
         _models.value = emptyList()
         com.owlex.ai.linux.LinuxEnv.stopAllModelShells()
         AppLog.i(TAG, "Key removed")
@@ -105,14 +125,21 @@ object Gemini {
         }
 
     /** The text Google sends with a failed request, made readable. */
-    private fun failure(c: HttpURLConnection): Exception {
+    private fun failure(c: HttpURLConnection, modelId: String? = null): Exception {
         val code = c.responseCode
         val body = runCatching { c.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty()
         val message = runCatching { JSONObject(body).getJSONObject("error").getString("message") }.getOrNull()
         val text = when (code) {
             400 -> if (message?.contains("API key", true) == true) "Google says this key is not valid." else message ?: "Bad request"
             401, 403 -> "Google refused this key: ${message ?: "permission denied"}"
-            429 -> "Google's free limit for this model is used up for now. Wait a minute, or pick another model."
+            429 -> if (modelId != null && message != null && Regex("""limit:\s*0\b""").containsMatchIn(message)) {
+                hide(modelId)
+                "This model has no free use on your key, so it was removed from the list. Pick another model."
+            } else if (message?.contains("per day", true) == true || message?.contains("PerDay") == true) {
+                "Today's free requests for this model are used up. Pick another model (Flash-Lite allows the most), or try tomorrow."
+            } else {
+                "Too many requests to this model in a minute (Google's free limit). Wait a minute, or pick another model."
+            }
             else -> "Google answered $code${message?.let { ": $it" } ?: ""}"
         }
         AppLog.w(TAG, "HTTP $code: ${message ?: body.take(200)}")
@@ -132,7 +159,13 @@ object Gemini {
         }.map { m ->
             val id = m.getString("name").removePrefix("models/")
             Model(id, m.optString("displayName").ifBlank { id })
-        }.sortedWith(compareBy({ !it.id.startsWith("gemini") }, { !it.id.contains("flash") }, { it.id }))
+        }.filter { m ->
+            // Free models only: not the paid ones, nor any Google said has no free use.
+            !PAID.containsMatchIn(m.id) && !PAID.containsMatchIn(m.name) && m.id !in Settings.geminiHidden(app)
+        }.sortedWith(
+            // Flash-Lite first: by far the most free requests a day (500 against 20).
+            compareBy({ !(it.id.contains("flash-lite") || it.id.contains("flash_lite")) }, { !it.id.startsWith("gemini") }, { !it.id.contains("flash") }, { it.id })
+        )
     }
 
     /**
@@ -167,7 +200,7 @@ object Gemini {
 
         val started = System.currentTimeMillis()
         val c = open("models/$modelId:streamGenerateContent?alt=sse", key, body.toString())
-        if (c.responseCode != 200) throw failure(c)
+        if (c.responseCode != 200) throw failure(c, modelId)
         val text = StringBuilder()
         var firstAt = 0L
         var stopped = false

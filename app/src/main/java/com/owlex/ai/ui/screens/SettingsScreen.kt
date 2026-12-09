@@ -363,8 +363,15 @@ private fun GoogleAiGroup() {
     var editing by remember { mutableStateOf(false) }
     Group {
         if (hasKey) {
-            ActionRow(Iconsax.Global, "Connected", "${models.size} Google models in the model picker · tap to change the key") { editing = true }
+            ActionRow(Iconsax.Global, "Connected", "${models.size} free Google models in the model picker · tap to change the key") { editing = true }
             Divider()
+            val hidden = remember(models) { Gemini.hiddenCount() }
+            if (hidden > 0) {
+                ActionRow(Iconsax.Refresh, "Show hidden models", "$hidden had no free use on your key and were hidden") {
+                    scope.launch { Gemini.unhideAll() }
+                }
+                Divider()
+            }
             ActionRow(Iconsax.Trash, "Remove the key", "Google's models leave the picker") {
                 Gemini.removeKey()
                 hasKey = false
