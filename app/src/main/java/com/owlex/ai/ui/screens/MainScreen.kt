@@ -241,6 +241,7 @@ private val Tab.title: String
 fun AppContent(app: AppEntry, onManageModels: () -> Unit) {
     when (app.id) {
         "models" -> ModelsContent()
+        "terminal" -> TerminalContent()
         "sidechat" -> ConversationPage(
             chat = Chats.side,
             emptyHint = "Ask about anything in your chat with Owly: a word, an idea, a step you didn't get.",

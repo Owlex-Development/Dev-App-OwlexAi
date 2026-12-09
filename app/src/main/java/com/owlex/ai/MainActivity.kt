@@ -25,12 +25,13 @@ import com.owlex.ai.ui.screens.ModelsHelpScreen
 import com.owlex.ai.ui.screens.ModelsScreen
 import com.owlex.ai.ui.screens.SideChatScreen
 import com.owlex.ai.ui.screens.SettingsScreen
+import com.owlex.ai.ui.screens.TerminalScreen
 import com.owlex.ai.ui.theme.OwlexTheme
 import com.owlex.ai.ui.theme.ThemeMode
 import com.owlex.ai.update.UpdateManager
 
 /** Main holds Home, Chat and Apps; the other screens open from its menu and buttons. */
-private enum class Screen { Main, Settings, Models, ModelsHelp, SideChat, DesignSystem, Log }
+private enum class Screen { Main, Settings, Models, ModelsHelp, SideChat, DesignSystem, Log, Terminal }
 
 class MainActivity : ComponentActivity() {
 
@@ -92,6 +93,7 @@ class MainActivity : ComponentActivity() {
                                 when (id) {
                                     "models" -> open(Screen.Models)
                                     "sidechat" -> open(Screen.SideChat)
+                                    "terminal" -> open(Screen.Terminal)
                                     else -> Toast.makeText(this, "Coming soon", Toast.LENGTH_SHORT).show()
                                 }
                             },
@@ -123,6 +125,7 @@ class MainActivity : ComponentActivity() {
                             onBack = ::back
                         )
                         Screen.Log -> LogScreen(onBack = ::back)
+                        Screen.Terminal -> TerminalScreen(onBack = ::back)
                     }
                 }
             }

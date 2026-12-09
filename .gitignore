@@ -40,3 +40,6 @@ branch_structure.json
 
 # Public fallback signing key (used when the release secrets are not set)
 !app/public-release.keystore
+
+# proot for the Linux environment, fetched at build time (tools/fetch_proot.sh)
+app/src/main/jniLibs/

@@ -1,6 +1,7 @@
 package com.owlex.ai
 
 import android.app.Application
+import com.owlex.ai.linux.LinuxEnv
 import com.owlex.ai.llm.Chats
 import com.owlex.ai.llm.LlmEngine
 import com.owlex.ai.models.ModelDownloader
@@ -14,6 +15,7 @@ class OwlexApp : Application() {
         UpdateManager.init(this)
         ModelDownloader.init(this)
         LlmEngine.init(this)
+        LinuxEnv.init(this)
         Chats.modelId = Settings.chatModel(this)
     }
 }

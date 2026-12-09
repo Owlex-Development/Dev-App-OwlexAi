@@ -20,6 +20,11 @@ jobs:
 
       - uses: gradle/actions/setup-gradle@v4
 
+      - name: Fetch proot for the Linux environment
+        run: |
+          sudo apt-get install -y patchelf > /dev/null
+          tools/fetch_proot.sh
+
       - name: Install NDK and CMake for the native engine
         # Must match ndkVersion and the cmake version in app/build.gradle.kts.
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "ndk;30.0.16248370" "cmake;3.31.6" > /dev/null
