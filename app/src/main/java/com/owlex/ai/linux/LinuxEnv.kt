@@ -423,16 +423,16 @@ object LinuxEnv {
                     shell = startShell(d)
                     modelShell = shell
                 }
-                // The command goes in a file and is sourced: a syntax error then fails only it,
-                // while cd and variables still change the shell itself.
+                // The command goes in a file and is sourced, so cd and variables change the shell itself.
                 val id = System.nanoTime().toString(36)
                 val script = File(rootfsOf(d), "tmp/.owlexai-$id.sh")
                 script.parentFile?.mkdirs()
                 script.writeText(command + "\n")
                 val marker = "__OWLEXAI_DONE_$id"
                 shell.send(
-                    ". /tmp/.owlexai-$id.sh < /dev/null 2>&1\n" +
-                        "__owlexai_status=\$?; rm -f /tmp/.owlexai-$id.sh\n" +
+                    // Checked first: a syntax error in a sourced file would end the shell itself.
+                    "if ${shellOf(d)} -n /tmp/.owlexai-$id.sh 2>&1; then . /tmp/.owlexai-$id.sh < /dev/null 2>&1; " +
+                        "__owlexai_status=\$?; else __owlexai_status=2; fi; rm -f /tmp/.owlexai-$id.sh\n" +
                         "printf '\\n%s %s %s\\n' '$marker' \"\$__owlexai_status\" \"\$PWD\"\n"
                 )
                 val (raw, tail) = shell.await(marker, System.currentTimeMillis() + timeoutSeconds * 1000)
