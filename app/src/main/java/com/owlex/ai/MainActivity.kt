@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import com.owlex.ai.llm.Chats
+import com.owlex.ai.ui.screens.BrowserScreen
 import com.owlex.ai.ui.screens.HomeScreen
 import com.owlex.ai.ui.screens.LogScreen
 import com.owlex.ai.ui.screens.ModelTerminalScreen
@@ -34,7 +35,7 @@ import com.owlex.ai.ui.theme.ThemeMode
 import com.owlex.ai.update.UpdateManager
 
 /** Main is the chat with its drawer; the other screens open from the drawer and menus. */
-private enum class Screen { Main, Settings, Log, Terminal, Linux, Projects, ModelTerminal }
+private enum class Screen { Main, Settings, Log, Terminal, Linux, Projects, ModelTerminal, Browser }
 
 class MainActivity : ComponentActivity() {
 
@@ -76,6 +77,7 @@ class MainActivity : ComponentActivity() {
                 var target by rememberSaveable { mutableStateOf("c:" + Chats.newId()) }
                 var terminalEnv by remember { mutableStateOf<LinuxEnv.Env?>(null) }
                 var modelTermKey by rememberSaveable { mutableStateOf("") }
+                var browserEnv by rememberSaveable { mutableStateOf<String?>(null) }
 
                 // Keeps each screen's state while another screen is on top.
                 val saved = rememberSaveableStateHolder()
@@ -103,10 +105,12 @@ class MainActivity : ComponentActivity() {
                                         if (busy != null) { modelTermKey = busy.env.key; open(Screen.ModelTerminal) }
                                         else { terminalEnv = null; open(Screen.Terminal) }
                                     }
+                                    Place.Browser -> { browserEnv = null; open(Screen.Browser) }
                                     Place.Settings -> open(Screen.Settings)
                                 }
                             },
                             onOpenTerminal = { env -> terminalEnv = env; open(Screen.Terminal) },
+                            onOpenBrowser = { env -> browserEnv = env.key; open(Screen.Browser) },
                             updateState = updateState,
                             onInstallUpdate = ::installUpdate
                         )
@@ -135,6 +139,7 @@ class MainActivity : ComponentActivity() {
                             onOpenTerminal = { env -> terminalEnv = env; back(); open(Screen.Terminal) }
                         )
                         Screen.Terminal -> TerminalScreen(onBack = ::back, onOpenLinux = { open(Screen.Linux) }, env = terminalEnv)
+                        Screen.Browser -> BrowserScreen(startEnvKey = browserEnv, onBack = ::back)
                         Screen.Linux -> LinuxScreen(onBack = ::back, onOpenTerminal = { terminalEnv = null; open(Screen.Terminal) })
                     }
                 }

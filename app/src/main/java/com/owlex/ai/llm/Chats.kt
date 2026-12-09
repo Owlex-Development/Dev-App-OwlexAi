@@ -278,6 +278,11 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
         "package manager (e.g. apk add py3-flask) or inside a venv. If a command fails, read the error and " +
         "change the approach instead of repeating it. If apt says it cannot get the lock or dpkg was interrupted, run " +
         "`rm -f /var/lib/dpkg/lock* /var/lib/apt/lists/lock /var/cache/apt/archives/lock; dpkg --configure -a` and try again. " +
+        "Web servers: listen on 0.0.0.0, port ${LinuxEnv.portOf(env)} (also in the variable PORT) unless the user asks for another; " +
+        "the user opens them in the app's Browser, which shows only this Linux's servers. " +
+        "This Linux is isolated: it cannot see or reach other projects, the phone or its local network, only the public " +
+        "internet, and nothing outside can reach it. Pages it serves cannot load anything from the internet in the Browser, " +
+        "so put CSS, scripts and fonts in the project instead of using CDNs. " +
         "Keep going until the task is really done and checked; do not stop halfway or ask the user to run commands you can run. " +
         "When you finish, tell the user in a few lines what you did, where the files are and how to use it. " +
         "Each command costs one request of a small daily free allowance, so combine steps into one command where you can. " +

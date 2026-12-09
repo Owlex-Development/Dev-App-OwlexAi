@@ -67,6 +67,37 @@ object LinuxEnv {
         val saved = Settings.linuxDistro(app)
         _selected.value = saved?.takeIf { isInstalled(it) } ?: installed().firstOrNull()?.id
         AppLog.i(TAG, "Installed: ${installed().joinToString { it.id }.ifEmpty { "none" }}; selected: ${_selected.value}")
+        // Nothing runs in any Linux when the app starts: no port is in use.
+        isolationDir.listFiles()?.forEach { it.delete() }
+    }
+
+    // ---- Isolation -------------------------------------------------------------------
+    //
+    // Every Linux runs in proot with the app's isolation extension (tools/proot): it only
+    // sees and signals its own processes, only reaches the local ports it listens on itself,
+    // and cannot reach the phone's Wi-Fi network or other private addresses. The ports each
+    // Linux listens on are written to its registry file, outside the Linux.
+
+    private val isolationDir get() = File(app.filesDir, "isolation").apply { mkdirs() }
+
+    /** The registry of the ports and sockets [env] listens on. */
+    fun registryOf(env: Env): File = File(isolationDir, env.key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".ports")
+
+    /** The port [env]'s servers should use: its own, so two Linuxes do not ask for the same one. */
+    fun portOf(env: Env): Int = 8100 + Math.floorMod(env.key.hashCode(), 800)
+
+    /** The TCP ports [env] has listened on since the app started, newest last. */
+    fun portsOf(env: Env): List<Int> =
+        runCatching { registryOf(env).readLines() }.getOrDefault(emptyList())
+            .mapNotNull { it.removePrefix("t:").takeIf { _ -> it.startsWith("t:") }?.toIntOrNull() }
+            .distinct()
+
+    /** Those of [portsOf] that accept a connection now. */
+    fun livePortsOf(env: Env): List<Int> = portsOf(env).filter { port ->
+        runCatching {
+            java.net.Socket().use { it.connect(java.net.InetSocketAddress("127.0.0.1", port), 300) }
+            true
+        }.getOrDefault(false)
     }
 
     /** Version 1.0.16 kept one Alpine in linux/alpine with linux/installed. */
@@ -337,13 +368,22 @@ object LinuxEnv {
     /** proot's arguments to run [command] (argv) inside [env], as root, in /root. */
     fun prootArgs(env: Env, command: List<String>, term: String = "xterm-256color"): List<String> {
         val rootfs = env.rootfs.path
-        val binds = mutableListOf("/dev", "/proc", "/sys", "/proc/self/fd:/dev/fd", "$rootfs/tmp:/dev/shm")
+        // Only the devices programs need: not the whole /dev, which holds the phone's own
+        // (binder, sockets of Android's services).
+        val binds = mutableListOf(
+            "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx", "/dev/pts",
+            "/proc", "/sys",
+            "/proc/self/fd:/dev/fd", "/proc/self/fd/0:/dev/stdin", "/proc/self/fd/1:/dev/stdout", "/proc/self/fd/2:/dev/stderr",
+            "$rootfs/tmp:/dev/shm"
+        )
+        if (File("/dev/ashmem").exists()) binds += "/dev/ashmem"
         listOf("loadavg", "uptime", "stat", "vmstat").forEach { name ->
             if (!File("/proc/$name").canRead()) binds += "$rootfs/proc-fake/$name:/proc/$name"
         }
         return buildList {
             add("$libDir/libproot.so")
             add("--kill-on-exit")
+            add("--owlex-isolate=${registryOf(env).path}")
             add("--link2symlink")
             add("--sysvipc")
             add("-0")
@@ -358,6 +398,7 @@ object LinuxEnv {
             add("COLORTERM=truecolor")
             add("LANG=C.UTF-8")
             add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+            add("PORT=${portOf(env)}")
             // The user's Google AI key, for programs that call Gemini (set in Settings).
             Settings.googleKey(app)?.let { key ->
                 add("GEMINI_API_KEY=$key")

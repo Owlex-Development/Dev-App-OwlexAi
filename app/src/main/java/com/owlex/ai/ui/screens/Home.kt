@@ -35,6 +35,7 @@ fun HomeScreen(
     onTarget: (String) -> Unit,
     onOpen: (Place) -> Unit,
     onOpenTerminal: (LinuxEnv.Env) -> Unit,
+    onOpenBrowser: (LinuxEnv.Env) -> Unit,
     updateState: UpdateManager.State,
     onInstallUpdate: () -> Unit
 ) {
@@ -71,7 +72,7 @@ fun HomeScreen(
                 MenuEntry(Iconsax.Terminal, "Terminal") { onOpen(Place.Terminal) }
             )
             if (target.startsWith("p:")) {
-                ProjectChat(target.substring(2), openDrawer, plusMenu, onOpenTerminal, onGone = ::newChat, onOpen = onOpen)
+                ProjectChat(target.substring(2), openDrawer, plusMenu, onOpenTerminal, onOpenBrowser, onGone = ::newChat, onOpen = onOpen)
             } else {
                 PlainChat(target.substring(2), openDrawer, plusMenu, onGone = ::newChat, onOpen = onOpen)
             }
@@ -118,6 +119,7 @@ private fun ProjectChat(
     openDrawer: () -> Unit,
     plusMenu: List<MenuEntry>,
     onOpenTerminal: (LinuxEnv.Env) -> Unit,
+    onOpenBrowser: (LinuxEnv.Env) -> Unit,
     onGone: () -> Unit,
     onOpen: (Place) -> Unit
 ) {
@@ -145,6 +147,7 @@ private fun ProjectChat(
         placeholder = "Ask about ${project.name}",
         menu = listOfNotNull(
             env?.let { e -> MenuEntry(Iconsax.Terminal, "Terminal") { onOpenTerminal(e) } },
+            env?.let { e -> MenuEntry(Iconsax.Global, "Preview") { onOpenBrowser(e) } },
             MenuEntry(Iconsax.Document, "Rename") { renaming = true },
             MenuEntry(Iconsax.Trash, "Delete project", danger = true) { deleting = true }
         ),
