@@ -95,7 +95,8 @@ private fun blockedResponse() = WebResourceResponse(
     "text/plain", "utf-8", 403, "Blocked", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0))
 )
 
-private fun fetchLocal(request: WebResourceRequest, allowed: (Uri) -> Boolean): WebResourceResponse? = try {
+private fun fetchLocal(request: WebResourceRequest, allowed: (Uri) -> Boolean): WebResourceResponse? {
+  return try {
     var url = request.url.toString()
     var conn: HttpURLConnection
     var hops = 0
@@ -128,6 +129,7 @@ private fun fetchLocal(request: WebResourceRequest, allowed: (Uri) -> Boolean): 
     WebResourceResponse(mime, charset, code, conn.responseMessage?.takeIf { it.isNotBlank() } ?: "OK", headers, body)
 } catch (e: Exception) {
     null
+}
 }
 
 /** The Linuxes the browser can show: every ready project, then the Linux in use. */
