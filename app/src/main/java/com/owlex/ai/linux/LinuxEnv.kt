@@ -140,6 +140,7 @@ object LinuxEnv {
     fun uninstall(d: Distro) {
         // Sessions live on the main thread's list; their shells must end before the files go.
         TerminalSessions.closeAll(d.id)
+        stopModelShell(d.id)
         scope.launch {
             markerOf(d).delete()
             dirOf(d).deleteRecursively()
@@ -317,45 +318,148 @@ object LinuxEnv {
         }
     }
 
-    /** Result of a command run for the chat model. */
-    data class CommandResult(val exitCode: Int, val output: String, val timedOut: Boolean)
+    /** Result of a command run for the chat model; [cwd] is the folder it ended in. */
+    data class CommandResult(val exitCode: Int, val output: String, val timedOut: Boolean, val cwd: String = "/root")
 
     /**
-     * Runs [command] with the shell of the selected distro and returns what it printed
-     * (stdout and stderr, cut to [maxChars]). Stops it after [timeoutSeconds].
+     * The model's shell: one long-lived shell per distro, fed commands on its input, so the
+     * folder, variables and programs started in the background (`nohup … &`) carry over
+     * from one command to the next, as in a terminal.
      */
-    suspend fun run(command: String, timeoutSeconds: Long = 180, maxChars: Int = 6000): CommandResult =
-        withContext(Dispatchers.IO) {
-            val d = selectedDistro() ?: error("No Linux is installed. Install one from Apps → Linux.")
-            AppLog.i(TAG, "Model runs in ${d.id}: ${command.take(200)}")
-            val process = ProcessBuilder(prootArgs(d, listOf(shellOf(d), "-c", command), term = "dumb"))
-                .redirectErrorStream(true)
-                .also { it.environment().putAll(hostEnv()) }
-                .start()
-            process.outputStream.close()
-            val output = StringBuilder()
-            val reader = Thread {
+    private class ModelShell(val distroId: String, val process: Process) {
+        val buffer = StringBuilder()
+        private val lock = Object()
+        var cwd = "/root"
+
+        init {
+            Thread {
                 runCatching {
                     process.inputStream.bufferedReader().use { r ->
-                        val buf = CharArray(4096)
+                        val chunk = CharArray(4096)
                         while (true) {
-                            val n = r.read(buf)
+                            val n = r.read(chunk)
                             if (n < 0) break
-                            synchronized(output) { if (output.length < maxChars * 4) output.append(buf, 0, n) }
+                            synchronized(lock) {
+                                // Keep a bounded tail: a noisy program must not fill the memory.
+                                buffer.append(chunk, 0, n)
+                                if (buffer.length > 400_000) buffer.delete(0, buffer.length - 200_000)
+                                lock.notifyAll()
+                            }
                         }
                     }
                 }
-            }.apply { start() }
-            val finished = process.waitFor(timeoutSeconds, TimeUnit.SECONDS)
-            if (!finished) process.destroyForcibly()
-            reader.join(2000)
-            val text = synchronized(output) { output.toString() }
-            val cut = if (text.length > maxChars) "… (first part cut)\n" + text.takeLast(maxChars) else text
-            val code = if (finished) process.exitValue() else -1
-            AppLog.i(TAG, "Command finished: exit $code, ${text.length} chars${if (!finished) ", timed out" else ""}")
-            // proot's own notices are not the command's output.
-            val shown = clean(cut).lines().filterNot { it.startsWith("proot warning:") || it.startsWith("proot info:") }.joinToString("\n")
-            CommandResult(code, shown, !finished)
+                synchronized(lock) { lock.notifyAll() }
+            }.apply { isDaemon = true; start() }
+        }
+
+        val alive get() = process.isAlive
+
+        fun send(text: String) {
+            process.outputStream.write(text.toByteArray())
+            process.outputStream.flush()
+        }
+
+        /** Waits until [marker] shows up or the shell ends; returns the text before it and the line after it. */
+        fun await(marker: String, deadline: Long): Pair<String, String?> = synchronized(lock) {
+            while (true) {
+                val at = buffer.indexOf(marker)
+                if (at >= 0) {
+                    val end = buffer.indexOf("\n", at).let { if (it < 0) buffer.length else it }
+                    val before = buffer.substring(0, at)
+                    val tail = buffer.substring(at + marker.length, end).trim()
+                    buffer.delete(0, (end + 1).coerceAtMost(buffer.length))
+                    return before to tail
+                }
+                val left = deadline - System.currentTimeMillis()
+                if (left <= 0 || !alive) {
+                    val before = buffer.toString()
+                    buffer.setLength(0)
+                    return before to null
+                }
+                lock.wait(left.coerceAtMost(500))
+            }
+            @Suppress("UNREACHABLE_CODE") error("unreachable")
+        }
+
+        fun stop() = runCatching { process.destroyForcibly() }
+    }
+
+    private var modelShell: ModelShell? = null
+    private val shellLock = Any()
+
+    private fun startShell(d: Distro): ModelShell {
+        val process = ProcessBuilder(prootArgs(d, listOf(shellOf(d)), term = "dumb"))
+            .redirectErrorStream(true)
+            .also { it.environment().putAll(hostEnv()) }
+            .start()
+        AppLog.i(TAG, "Model shell started in ${d.id}")
+        return ModelShell(d.id, process)
+    }
+
+    /** Ends the model's shell (and what it started in the background) in [distroId], or any. */
+    fun stopModelShell(distroId: String? = null) = synchronized(shellLock) {
+        val shell = modelShell ?: return@synchronized
+        if (distroId == null || shell.distroId == distroId) {
+            shell.stop()
+            modelShell = null
+        }
+    }
+
+    /** The folder the model's next command starts in. */
+    fun modelCwd(): String = modelShell?.takeIf { it.alive }?.cwd ?: "/root"
+
+    /**
+     * Runs [command] in the model's shell of the selected distro and returns what it printed
+     * (stdout and stderr, cut to [maxChars]). After [timeoutSeconds] the shell is restarted.
+     */
+    suspend fun run(command: String, timeoutSeconds: Long = 60, maxChars: Int = 6000): CommandResult =
+        withContext(Dispatchers.IO) {
+            val d = selectedDistro() ?: error("No Linux is installed. Install one from Apps → Linux.")
+            AppLog.i(TAG, "Model runs in ${d.id}: ${command.take(200)}")
+            synchronized(shellLock) {
+                var shell = modelShell
+                if (shell == null || !shell.alive || shell.distroId != d.id) {
+                    shell?.stop()
+                    shell = startShell(d)
+                    modelShell = shell
+                }
+                // The command goes in a file and is sourced: a syntax error then fails only it,
+                // while cd and variables still change the shell itself.
+                val id = System.nanoTime().toString(36)
+                val script = File(rootfsOf(d), "tmp/.owlexai-$id.sh")
+                script.parentFile?.mkdirs()
+                script.writeText(command + "\n")
+                val marker = "__OWLEXAI_DONE_$id"
+                shell.send(
+                    ". /tmp/.owlexai-$id.sh < /dev/null 2>&1\n" +
+                        "__owlexai_status=\$?; rm -f /tmp/.owlexai-$id.sh\n" +
+                        "printf '\\n%s %s %s\\n' '$marker' \"\$__owlexai_status\" \"\$PWD\"\n"
+                )
+                val (raw, tail) = shell.await(marker, System.currentTimeMillis() + timeoutSeconds * 1000)
+                val timedOut = tail == null && shell.alive
+                var code = -1
+                if (tail != null) {
+                    code = tail.substringBefore(' ').toIntOrNull() ?: -1
+                    shell.cwd = tail.substringAfter(' ', "/root").ifBlank { "/root" }
+                } else {
+                    // Stuck (a server in the foreground, a prompt) or the shell exited: start over next time.
+                    if (!shell.alive) code = runCatching { shell.process.exitValue() }.getOrDefault(-1)
+                    shell.stop()
+                    modelShell = null
+                    script.delete()
+                }
+                var text = raw.removeSuffix("\n")
+                if (timedOut) text += "\n[Still running after $timeoutSeconds s, so it was stopped and the shell restarted. " +
+                    "Start servers and other long programs in the background: nohup CMD > out.log 2>&1 &]"
+                else if (tail == null) text += "\n[The shell exited; the next command starts a new one in /root.]"
+                val cut = if (text.length > maxChars) "… (first part cut)\n" + text.takeLast(maxChars) else text
+                AppLog.i(TAG, "Command finished: exit $code, ${raw.length} chars${if (timedOut) ", timed out" else ""}, in ${shell.cwd}")
+                // proot's own notices are not the command's output.
+                val shown = clean(cut).lines()
+                    .filterNot { it.startsWith("proot warning:") || it.startsWith("proot info:") }
+                    .joinToString("\n").trim('\n')
+                CommandResult(code, shown, timedOut, if (tail != null) shell.cwd else "/root")
+            }
         }
 
     private val escapes = Regex("""\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(\u0007|\u001B\\)|\u001B[()][A-Za-z0-9]|\u001B[=>]""")

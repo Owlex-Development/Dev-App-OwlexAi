@@ -1,6 +1,8 @@
 package com.owlex.ai.ui.screens
 
 import com.owlex.ai.ui.theme.Iconsax
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
@@ -127,7 +129,7 @@ fun ConversationPage(
                     }
                 }
             } else {
-                Conversation(chat.messages, onRegenerate = { chat.regenerate(selected) })
+                Conversation(chat.messages, busy = chat.busy, onRegenerate = { chat.regenerate(selected) })
             }
         }
         Composer(
@@ -149,11 +151,71 @@ fun ConversationPage(
     }
 }
 
+/** What the list shows: the user's messages, replies, and the work between them. */
+private sealed interface Item {
+    val key: Any
+
+    class User(val message: ChatMessage) : Item { override val key: Any = message.id }
+
+    class Reply(
+        val message: ChatMessage,
+        val showActions: Boolean,
+        val canRegenerate: Boolean,
+        val fullText: String
+    ) : Item { override val key: Any = message.id }
+
+    /** The steps of one answer, before its final text: what it said and the commands it ran. */
+    class Activity(val steps: List<ChatMessage>, val running: Boolean) : Item {
+        override val key: Any = "activity-" + steps.first().id
+    }
+}
+
+/**
+ * Groups each answer the way Claude's app does: the commands and the words between them
+ * fold into one line that opens on a tap; the final text stays on the page.
+ */
+private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
+    val out = mutableListOf<Item>()
+    var i = 0
+    while (i < messages.size) {
+        val m = messages[i]
+        if (m.fromUser) { out += Item.User(m); i++; continue }
+        var end = i
+        while (end < messages.size && !messages[end].fromUser) end++
+        val answer = messages.subList(i, end)
+        val isLastAnswer = end == messages.size
+        // A step is a command, or a reply that asked for one (its command row comes next).
+        val lastStep = answer.indexOfLast { it.tool || (!it.note && it.text.contains("```run")) }
+        if (lastStep >= 0) {
+            val steps = answer.subList(0, lastStep + 1).filter { !it.note }
+            if (steps.isNotEmpty()) {
+                val running = isLastAnswer && busy && answer.drop(lastStep + 1).none { !it.tool && it.text.isNotBlank() }
+                out += Item.Activity(steps, running)
+            }
+        }
+        val full = answer.filter { !it.tool && !it.note }.joinToString("\n\n") { shownText(it.text) }.trim()
+        // After a command, the line above already shows that Owly is working: no second "Working".
+        val rest = (answer.drop(lastStep + 1) + answer.subList(0, lastStep + 1).filter { it.note })
+            .filterNot { lastStep >= 0 && it.streaming && shownText(it.text).isBlank() }
+        rest.forEachIndexed { k, r ->
+            out += Item.Reply(
+                r,
+                showActions = k == rest.lastIndex,
+                canRegenerate = isLastAnswer && k == rest.lastIndex,
+                fullText = full
+            )
+        }
+        i = end
+    }
+    return out
+}
+
 @Composable
-private fun Conversation(messages: List<ChatMessage>, onRegenerate: () -> Unit) {
+private fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerate: () -> Unit) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
     val lastLength = (last?.text?.length ?: 0) + (last?.output?.length ?: 0)
+    val rows = rowsOf(messages, busy)
     var following by remember { mutableStateOf(true) }
     // Follow the reply as it grows, unless the user scrolled up to read.
     LaunchedEffect(listState.isScrollInProgress) {
@@ -161,8 +223,8 @@ private fun Conversation(messages: List<ChatMessage>, onRegenerate: () -> Unit) 
         else if (!listState.canScrollForward) following = true
     }
     LaunchedEffect(messages.size) { following = true }
-    LaunchedEffect(messages.size, lastLength) {
-        if (messages.isNotEmpty() && following) listState.scrollToItem(messages.lastIndex, Int.MAX_VALUE)
+    LaunchedEffect(messages.size, lastLength, rows.size) {
+        if (rows.isNotEmpty() && following) listState.scrollToItem(rows.lastIndex, Int.MAX_VALUE)
     }
 
     LazyColumn(
@@ -171,32 +233,20 @@ private fun Conversation(messages: List<ChatMessage>, onRegenerate: () -> Unit) 
         contentPadding = PaddingValues(horizontal = OwlexSpace.lg, vertical = OwlexSize.EdgeFade),
         verticalArrangement = Arrangement.spacedBy(OwlexSpace.md)
     ) {
-        itemsIndexed(messages, key = { _, it -> it.id }) { index, message ->
-            // The reply's actions sit under the last part of an answer, after its commands.
-            val endOfAnswer = index == messages.lastIndex || messages[index + 1].fromUser
-            when {
-                message.fromUser -> UserMessage(message.text)
-                message.tool -> CommandRun(message)
-                else -> AssistantMessage(
-                    message,
-                    showActions = endOfAnswer,
-                    canRegenerate = index == messages.lastIndex,
-                    fullText = { answerText(messages, index) },
+        items(rows, key = { it.key }) { item ->
+            when (item) {
+                is Item.User -> UserMessage(item.message.text)
+                is Item.Activity -> Activity(item.steps, item.running)
+                is Item.Reply -> AssistantMessage(
+                    item.message,
+                    showActions = item.showActions,
+                    canRegenerate = item.canRegenerate,
+                    fullText = { item.fullText },
                     onRegenerate = onRegenerate
                 )
             }
         }
     }
-}
-
-/** The text of the whole answer that ends at [end]: its replies, without the commands. */
-private fun answerText(messages: List<ChatMessage>, end: Int): String {
-    var start = end
-    while (start > 0 && !messages[start - 1].fromUser) start--
-    return (start..end).map { messages[it] }
-        .filter { !it.tool && !it.fromUser }
-        .joinToString("\n\n") { shownText(it.text) }
-        .trim()
 }
 
 /** A reply as shown: the ```run block it ends with is drawn as a command row instead. */
@@ -266,37 +316,160 @@ private fun AssistantMessage(
     }
 }
 
+/** What a command does, read from its text, to show it the way it reads best. */
+private sealed interface Action {
+    data class WriteFile(val path: String, val content: String, val append: Boolean) : Action
+    data class MakeDir(val path: String) : Action
+    data object Command : Action
+}
+
+private val HEREDOC = Regex("""^\s*(?:cat|tee)\s*(>>?)?\s*([^\s<>|;&]+)\s*<<-?\s*['"]?(\w+)['"]?[ \t]*\n([\s\S]*?)\n\3\s*$""")
+private val ECHO = Regex("""^\s*(?:echo|printf)\s+(['"])([\s\S]*)\1\s*(>>?)\s*([^\s<>|;&]+)\s*$""")
+private val MKDIR = Regex("""^\s*mkdir\s+(?:-p\s+)?([^\s;&|]+)\s*$""")
+
+private fun actionOf(command: String): Action {
+    HEREDOC.find(command)?.let { return Action.WriteFile(it.groupValues[2], it.groupValues[4], it.groupValues[1] == ">>") }
+    ECHO.find(command)?.let { return Action.WriteFile(it.groupValues[4], it.groupValues[2].replace("\\n", "\n"), it.groupValues[3] == ">>") }
+    MKDIR.find(command)?.let { return Action.MakeDir(it.groupValues[1]) }
+    return Action.Command
+}
+
+/** "Ran 3 commands, wrote 2 files, created a folder". */
+private fun summary(tools: List<ChatMessage>): String {
+    var commands = 0; var files = 0; var folders = 0
+    tools.forEach {
+        when (actionOf(it.command.orEmpty())) {
+            is Action.WriteFile -> files++
+            is Action.MakeDir -> folders++
+            Action.Command -> commands++
+        }
+    }
+    fun count(n: Int, one: String, many: String) = if (n == 1) one else "$n $many"
+    val parts = buildList {
+        if (commands > 0) add("ran " + count(commands, "a command", "commands"))
+        if (files > 0) add("wrote " + count(files, "a file", "files"))
+        if (folders > 0) add("created " + count(folders, "a folder", "folders"))
+    }
+    return parts.joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Worked" }
+}
+
+/** One step's line while it happens: "Running `python3 app.py`", "Writing app.py". */
+private fun liveLabel(step: ChatMessage): String = when {
+    step.tool -> when (val a = actionOf(step.command.orEmpty())) {
+        is Action.WriteFile -> "Writing ${a.path.substringAfterLast('/')}"
+        is Action.MakeDir -> "Creating ${a.path}"
+        Action.Command -> "Running ${step.command.orEmpty().lineSequence().first().take(60)}"
+    }
+    else -> "Thinking"
+}
+
 /**
- * A command Owly ran: one line, "Ran `command` ›", that opens into a terminal box with
- * the command after a prompt and what it printed. Open while it runs.
+ * The work behind one answer, folded into a line: while it runs, what it is doing now;
+ * afterwards, a summary. A tap opens the timeline of everything it said, ran and wrote.
  */
 @Composable
-private fun CommandRun(message: ChatMessage) {
-    val command = message.command ?: return
-    val running = message.streaming
-    val failed = !running && message.exitCode != null && message.exitCode != 0
-    var open by rememberSaveable(message.id) { mutableStateOf(false) }
-    val expanded = open || running
-    val rotation by animateFloatAsState(if (expanded) 90f else 0f, label = "chevron")
-    val firstLine = command.lineSequence().first().let { if (command.contains('\n')) "$it …" else it }
+private fun Activity(steps: List<ChatMessage>, running: Boolean) {
+    var open by rememberSaveable(steps.first().id) { mutableStateOf(false) }
+    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+    val tools = steps.filter { it.tool }
+    val failed = tools.count { !it.streaming && it.exitCode != null && it.exitCode != 0 }
+    val current = steps.lastOrNull { it.streaming }
+    val title = if (running) current?.let(::liveLabel) ?: "Thinking" else summary(tools)
 
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier
+                .clip(RoundedCornerShape(8.dp))
+                .clickable { open = !open }
+                .padding(vertical = 4.dp, horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (running) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = OwlexColors.TextTertiary)
+            } else {
+                Icon(Iconsax.Terminal, null, Modifier.size(16.dp), tint = OwlexColors.TextTertiary)
+            }
+            Spacer(Modifier.width(OwlexSpace.xs))
+            Text(
+                title + if (running) "…" else "",
+                Modifier.weight(1f, fill = false),
+                style = OwlexType.Body,
+                color = OwlexColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            if (!running && failed > 0) {
+                Spacer(Modifier.width(6.dp))
+                Text("$failed failed", style = OwlexType.Hint, color = OwlexColors.Error)
+            }
+            Spacer(Modifier.width(4.dp))
+            Icon(Iconsax.ChevronDown, if (open) "Hide" else "Show", Modifier.size(16.dp).rotate(rotation), tint = OwlexColors.TextTertiary)
+        }
+        AnimatedVisibility(open) {
+            Column(Modifier.fillMaxWidth().padding(top = OwlexSpace.xs)) {
+                steps.forEachIndexed { index, step -> Step(step, isLast = index == steps.lastIndex) }
+            }
+        }
+    }
+}
+
+/** One entry of the timeline: an icon on a thin line, then the step. */
+@Composable
+private fun Step(step: ChatMessage, isLast: Boolean) {
+    val said = if (step.tool) "" else shownText(step.text)
+    if (!step.tool && said.isBlank()) return
+    val icon = when {
+        !step.tool -> Iconsax.MessageText
+        else -> when (actionOf(step.command.orEmpty())) {
+            is Action.WriteFile -> Iconsax.Document
+            is Action.MakeDir -> Iconsax.Folder
+            Action.Command -> Iconsax.Terminal
+        }
+    }
+    val line = OwlexColors.Border
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Box(Modifier.width(22.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+            if (!isLast) Box(Modifier.padding(top = 22.dp).width(1.dp).fillMaxHeight().background(line))
+            Box(
+                Modifier.padding(top = 2.dp).size(20.dp).clip(CircleShape).background(OwlexColors.Fill),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(icon, null, Modifier.size(12.dp), tint = OwlexColors.TextTertiary)
+            }
+        }
+        Spacer(Modifier.width(OwlexSpace.sm))
+        Column(Modifier.weight(1f).padding(bottom = OwlexSpace.md)) {
+            if (step.tool) ToolStep(step)
+            else SelectionContainer { MarkdownView(said, color = OwlexColors.TextSecondary) }
+        }
+    }
+}
+
+/** A command in the timeline: its line, and a tap shows the file it wrote or the terminal. */
+@Composable
+private fun ToolStep(step: ChatMessage) {
+    val command = step.command ?: return
+    val action = remember(command) { actionOf(command) }
+    val running = step.streaming
+    val failed = !running && step.exitCode != null && step.exitCode != 0
+    var open by rememberSaveable(step.id) { mutableStateOf(false) }
+    val expanded = open || running
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = !running) { open = !open }
-                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !running) { open = !open }.padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(
-                    when { running -> "Running"; message.exitCode == null -> "Stopped"; else -> "Ran" },
-                    style = OwlexType.Body,
-                    color = OwlexColors.TextSecondary
-                )
+                val (verb, target) = when (action) {
+                    is Action.WriteFile -> (if (running) "Writing" else if (action.append) "Added to" else "Wrote") to action.path
+                    is Action.MakeDir -> (if (running) "Creating" else "Created") to action.path
+                    Action.Command -> (when { running -> "Running"; step.exitCode == null -> "Stopped"; else -> "Ran" }) to
+                        command.lineSequence().first().let { if (command.contains('\n')) "$it …" else it }
+                }
+                Text(verb, style = OwlexType.Body, color = OwlexColors.TextSecondary)
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    firstLine,
+                    target,
                     Modifier
                         .weight(1f, fill = false)
                         .clip(RoundedCornerShape(6.dp))
@@ -309,16 +482,79 @@ private fun CommandRun(message: ChatMessage) {
                 )
                 Spacer(Modifier.width(4.dp))
                 Icon(
-                    Iconsax.ChevronDown, if (expanded) "Hide" else "Show",
-                    Modifier.size(16.dp).rotate(rotation - 90f),
+                    Iconsax.ChevronDown, null,
+                    Modifier.size(14.dp).rotate(if (expanded) 0f else -90f),
                     tint = OwlexColors.TextTertiary
                 )
             }
             AnimatedVisibility(expanded) {
-                Terminal(message, command, running)
+                when (action) {
+                    is Action.WriteFile -> FileBox(step, action)
+                    else -> Terminal(step, command, running)
+                }
             }
         }
     }
+}
+
+/** A file Owly wrote: its name on top, then its content, highlighted for its language. */
+@Composable
+private fun FileBox(step: ChatMessage, file: Action.WriteFile) {
+    val colors = if (LocalOwlexPalette.current.isDark) CodeColors.Dark else CodeColors.Light
+    val language = file.path.substringAfterLast('.', "").lowercase().let {
+        when (it) { "py" -> "python"; "js" -> "javascript"; "ts" -> "typescript"; "sh" -> "bash"; "kt" -> "kotlin"; "md" -> "markdown"; else -> it }
+    }
+    val highlighted = remember(file.content, language, colors) { CodeHighlighter.highlight(file.content, language, colors) }
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier
+            .padding(top = OwlexSpace.xs)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(OwlexColors.Fill)
+            .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+    ) {
+        Row(Modifier.padding(horizontal = OwlexSpace.md, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(Iconsax.Document, null, Modifier.size(14.dp), tint = OwlexColors.TextTertiary)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                absolute(file.path, step.cwd), Modifier.weight(1f),
+                style = MonoStyle, color = OwlexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Text("${file.content.lines().size} lines", style = OwlexType.Hint, color = OwlexColors.TextHint)
+        }
+        Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
+        SelectionContainer {
+            Text(
+                highlighted,
+                Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 420.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = OwlexSpace.md, vertical = 10.dp),
+                style = MonoStyle
+            )
+        }
+        val out = step.output?.takeIf { it.isNotBlank() && it != "(no output)" }
+        if (out != null || (step.exitCode != null && step.exitCode != 0)) {
+            Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
+            Text(
+                out ?: "exit code ${step.exitCode}",
+                Modifier.padding(horizontal = OwlexSpace.md, vertical = 8.dp),
+                style = MonoStyle,
+                color = if (step.exitCode != 0) OwlexColors.Error else OwlexColors.TextSecondary
+            )
+        }
+    }
+}
+
+private fun absolute(path: String, cwd: String?): String =
+    if (path.startsWith("/") || path.startsWith("~")) path else "${(cwd ?: "/root").trimEnd('/')}/$path"
+
+/** "~/app $" for /root/app. */
+private fun promptOf(cwd: String?): String {
+    val dir = (cwd ?: "/root").let { if (it == "/root") "~" else if (it.startsWith("/root/")) "~/" + it.removePrefix("/root/") else it }
+    return "$dir $ "
 }
 
 /** The command after a "~/ $" prompt, highlighted, then its output in grey. */
@@ -339,7 +575,7 @@ private fun Terminal(message: ChatMessage, command: String, running: Boolean) {
         SelectionContainer {
             Text(
                 buildAnnotatedString {
-                    withStyle(SpanStyle(color = prompt)) { append("~/ $ ") }
+                    withStyle(SpanStyle(color = prompt)) { append(promptOf(message.cwd)) }
                     append(highlighted)
                 },
                 Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = 10.dp),

@@ -68,7 +68,16 @@ object UpdateManager {
         }
     }
 
+    /** Downloads the update, starting over a few times when the connection drops. */
     private fun download(info: UpdateChecker.UpdateInfo) {
+        repeat(3) { attempt ->
+            if (downloadOnce(info, last = attempt == 2)) return
+            AppLog.w(TAG, "Download interrupted; trying again (${attempt + 2} of 3)")
+            Thread.sleep(3_000L * (attempt + 1))
+        }
+    }
+
+    private fun downloadOnce(info: UpdateChecker.UpdateInfo, last: Boolean): Boolean {
         val target = File(updatesDir(), "owlexai-${info.versionName}.apk")
         try {
             if (target.exists() && (info.sizeBytes <= 0 || target.length() == info.sizeBytes)) {
@@ -105,9 +114,15 @@ object UpdateManager {
             }
             _state.value = State.Ready(info, target)
             AppLog.i(TAG, "Update ${info.versionName} is ready; waiting for the user to install it")
+            return true
         } catch (e: Exception) {
+            if (!last && e is java.io.IOException) {
+                AppLog.w(TAG, "Download failed: ${e.message ?: e.javaClass.simpleName}")
+                return false
+            }
             AppLog.e(TAG, "Download failed", e)
             _state.value = State.Failed("Download failed: ${e.message ?: e.javaClass.simpleName}")
+            return true
         }
     }
 

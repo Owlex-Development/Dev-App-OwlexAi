@@ -1,5 +1,7 @@
 package com.owlex.ai.models
 
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.delay
 import android.content.ContentResolver
 import android.content.Context
 import android.net.Uri
@@ -29,6 +31,7 @@ import java.net.URL
  * When the last byte arrives the file is renamed to its final name.
  */
 object ModelDownloader {
+    private const val MAX_RETRIES = 8
     private const val TAG = "ModelDownloader"
 
     sealed interface State {
@@ -72,7 +75,36 @@ object ModelDownloader {
         if (jobs[model.id]?.isActive == true) return
         jobs[model.id] = scope.launch {
             val part = partOf(model)
-            try {
+            // Phone networks drop long downloads now and then: resume on our own a few times.
+            var attempt = 0
+            while (true) {
+                val error: Exception = try {
+                    download(model, part)
+                    break
+                } catch (e: CancellationException) {
+                    AppLog.i(TAG, "${model.id}: paused at ${part.length()} bytes")
+                    set(model, State.Paused(part.length(), model.sizeBytes))
+                    throw e
+                } catch (e: Exception) {
+                    e
+                }
+                attempt++
+                if (attempt > MAX_RETRIES || error is IllegalStateException) {
+                    AppLog.e(TAG, "${model.id}: download failed", error)
+                    set(model, State.Failed(error.message ?: error.javaClass.simpleName, part.length(), model.sizeBytes))
+                    break
+                }
+                val wait = 2_000L shl (attempt - 1).coerceAtMost(4)
+                AppLog.w(TAG, "${model.id}: connection lost at ${part.length()} bytes (${error.javaClass.simpleName}); retry $attempt of $MAX_RETRIES in ${wait / 1000} s")
+                set(model, State.Downloading(part.length(), model.sizeBytes))
+                delay(wait)
+            }
+        }
+    }
+
+    /** One attempt: resumes from the part file; returns when the model is complete. */
+    private suspend fun download(model: OfflineModel, part: File): Unit = coroutineScope {
+            run {
                 var have = if (part.exists()) part.length() else 0L
                 AppLog.i(TAG, "${model.id}: ${if (have > 0) "resuming at $have bytes" else "starting"}")
                 set(model, State.Downloading(have, model.sizeBytes))
@@ -95,8 +127,10 @@ object ModelDownloader {
                         // Range past the end: the part file is already complete.
                         connection.disconnect()
                         finish(model, part)
-                        return@launch
+                        return@coroutineScope
                     }
+                    // A server hiccup is worth another try; a missing file is not.
+                    in 500..599 -> throw java.io.IOException("HTTP $code")
                     else -> error("HTTP $code")
                 }
                 val length = connection.contentLengthLong
@@ -121,15 +155,7 @@ object ModelDownloader {
                     }
                 }
                 finish(model, part)
-            } catch (e: CancellationException) {
-                AppLog.i(TAG, "${model.id}: paused at ${part.length()} bytes")
-                set(model, State.Paused(part.length(), model.sizeBytes))
-                throw e
-            } catch (e: Exception) {
-                AppLog.e(TAG, "${model.id}: download failed", e)
-                set(model, State.Failed(e.message ?: e.javaClass.simpleName, part.length(), model.sizeBytes))
             }
-        }
     }
 
     private fun finish(model: OfflineModel, part: File) {

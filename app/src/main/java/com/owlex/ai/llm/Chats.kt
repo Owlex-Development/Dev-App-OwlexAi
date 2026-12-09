@@ -34,7 +34,9 @@ data class ChatMessage(
     val command: String? = null,
     val distro: String? = null,
     val exitCode: Int? = null,
-    val output: String? = null
+    val output: String? = null,
+    /** The folder the command started in. */
+    val cwd: String? = null
 )
 
 /** One conversation: its messages, and sending to the selected on-device model. */
@@ -111,7 +113,7 @@ class ChatController(
                     val script = command.groupValues[1].trim()
                     messages += ChatMessage(
                         toolId, fromUser = false, tool = true, streaming = true,
-                        text = "", command = script, distro = linux!!.name
+                        text = "", command = script, distro = linux!!.name, cwd = LinuxEnv.modelCwd()
                     )
                     val result = runCatching { LinuxEnv.run(script) }
                     result.fold(
@@ -187,7 +189,12 @@ internal fun linuxPrompt(): String {
         "```run\nls -la /root\n```\n" +
         "The app runs it and sends you its output; then continue. Run one block at a time. " +
         "Use it freely whenever it helps: install packages, write and run code, check facts, work with files. " +
-        "Do not invent outputs. Commands are not interactive (use -y flags), and each one starts in /root."
+        "Do not invent outputs. It is one shell, like a terminal: cd, variables and background programs " +
+        "carry over to the next command; it starts in /root. Commands are not interactive (use -y flags). " +
+        "A command that runs for more than 60 seconds is stopped, so start servers and other long programs " +
+        "in the background with their output in a file, e.g. `nohup python3 app.py > app.log 2>&1 &`, " +
+        "then check them with `sleep 2; cat app.log` or curl. Write files with cat and a heredoc:\n" +
+        "```run\ncat > hello.py <<'EOF'\nprint('hi')\nEOF\n```"
 }
 
 /** The app's two conversations: the main chat and the side chat that explains it. */
