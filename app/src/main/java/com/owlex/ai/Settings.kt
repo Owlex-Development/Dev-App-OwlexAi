@@ -50,6 +50,20 @@ object Settings {
         prefs(context).edit().putString(KEY_APP_ORDER, order.joinToString(",")).apply()
     }
 
+    /** The user's Google AI (Gemini API) key, or null. Kept in the app's private storage only. */
+    fun googleKey(context: Context): String? = prefs(context).getString("google_key", null)?.takeIf { it.isNotBlank() }
+
+    fun setGoogleKey(context: Context, key: String?) {
+        prefs(context).edit().putString("google_key", key?.trim()).apply()
+    }
+
+    /** The Gemini models the key could use when last checked, as JSON. */
+    fun geminiModels(context: Context): String? = prefs(context).getString("gemini_models", null)
+
+    fun setGeminiModels(context: Context, json: String?) {
+        prefs(context).edit().putString("gemini_models", json).apply()
+    }
+
     fun chatModel(context: Context): String? = prefs(context).getString(KEY_CHAT_MODEL, null)
 
     fun setChatModel(context: Context, id: String?) {

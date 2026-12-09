@@ -76,6 +76,8 @@ import com.owlex.ai.Settings
 import com.owlex.ai.llm.ChatController
 import com.owlex.ai.llm.ChatMessage
 import com.owlex.ai.llm.Chats
+import com.owlex.ai.llm.ChatModel
+import com.owlex.ai.llm.Gemini
 import com.owlex.ai.llm.LlmEngine
 import com.owlex.ai.models.ModelCatalog
 import com.owlex.ai.models.ModelDownloader
@@ -102,7 +104,11 @@ fun ConversationPage(
     val context = LocalContext.current
     var input by rememberSaveable { mutableStateOf("") }
     val states by ModelDownloader.states.collectAsState()
-    val downloaded = ModelCatalog.models.filter { states[it.id] == ModelDownloader.State.Downloaded }
+    val cloud by Gemini.models.collectAsState()
+    // The models on the phone, then Google's when a key is set.
+    val downloaded: List<ChatModel> =
+        ModelCatalog.models.filter { states[it.id] == ModelDownloader.State.Downloaded }.map { ChatModel.Local(it) } +
+            cloud.map { ChatModel.Cloud(it) }
     val selected = downloaded.firstOrNull { it.id == Chats.modelId } ?: downloaded.firstOrNull()
 
     fun send() {
@@ -123,7 +129,7 @@ fun ConversationPage(
                     HintText(emptyHint)
                     if (downloaded.isEmpty()) {
                         Spacer(Modifier.height(OwlexSpace.md))
-                        HintText("First, download a model to run on your phone.")
+                        HintText("First, download a model to run on your phone, or add a free Google AI key in Settings.")
                         Spacer(Modifier.height(OwlexSpace.md))
                         PrimaryButton("Get a model", onManageModels, Modifier.width(200.dp))
                     }
@@ -135,10 +141,10 @@ fun ConversationPage(
         Composer(
             value = input,
             onValueChange = { input = it },
-            model = selected?.name?.substringBefore(" Instruct") ?: "No model",
-            models = downloaded.map { it.name.substringBefore(" Instruct") },
+            model = selected?.name ?: "No model",
+            models = downloaded.map { it.name },
             onModelChange = { name ->
-                val model = downloaded.firstOrNull { it.name.substringBefore(" Instruct") == name }
+                val model = downloaded.firstOrNull { it.name == name }
                 Chats.modelId = model?.id
                 Settings.setChatModel(context, model?.id)
             },

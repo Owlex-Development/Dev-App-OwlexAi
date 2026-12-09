@@ -1,11 +1,21 @@
 package com.owlex.ai.ui.screens
 
-import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import com.owlex.ai.llm.Gemini
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import android.widget.Toast
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Column
@@ -34,7 +44,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -97,6 +106,10 @@ fun SettingsScreen(
                 Divider()
                 ThemeRow(Iconsax.Moon, "Dark", "Pure black, made for OLED screens", ThemeMode.Dark, themeMode, onThemeModeChange)
             }
+
+            Spacer(Modifier.height(OwlexSpace.xl))
+            SectionLabel("Google AI")
+            GoogleAiGroup()
 
             Spacer(Modifier.height(OwlexSpace.xl))
             SectionLabel("Replies")
@@ -334,5 +347,111 @@ private fun ThemeRow(
         if (mode == selected) {
             Icon(Iconsax.TickCircleBold, "Selected", Modifier.size(22.dp), tint = OwlexColors.Primary)
         }
+    }
+}
+
+/**
+ * The user's Google AI key: with it, Google's free Gemini models join the model picker,
+ * and programs in projects can use it as GEMINI_API_KEY.
+ */
+@Composable
+private fun GoogleAiGroup() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val models by Gemini.models.collectAsState()
+    var hasKey by remember { mutableStateOf(Gemini.key() != null) }
+    var editing by remember { mutableStateOf(false) }
+    Group {
+        if (hasKey) {
+            ActionRow(Iconsax.Global, "Connected", "${models.size} Google models in the model picker · tap to change the key") { editing = true }
+            Divider()
+            ActionRow(Iconsax.Trash, "Remove the key", "Google's models leave the picker") {
+                Gemini.removeKey()
+                hasKey = false
+                Toast.makeText(context, "Key removed", Toast.LENGTH_SHORT).show()
+            }
+        } else {
+            ActionRow(Iconsax.Global, "Add a Google AI key", "Use Google's free Gemini models in every chat and project") { editing = true }
+            Divider()
+            ActionRow(Iconsax.Export, "Get a free key", "Opens Google AI Studio (aistudio.google.com/apikey)") {
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://aistudio.google.com/apikey"))
+                    )
+                }
+            }
+        }
+    }
+    if (editing) {
+        var key by remember { mutableStateOf("") }
+        var checking by remember { mutableStateOf(false) }
+        var error by remember { mutableStateOf<String?>(null) }
+        AlertDialog(
+            onDismissRequest = { if (!checking) editing = false },
+            containerColor = OwlexColors.Surface,
+            title = { Text("Google AI key", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary) },
+            text = {
+                Column {
+                    Text(
+                        "Paste the key from Google AI Studio. It stays on this phone, goes only to Google, " +
+                            "and programs in your projects can use it as GEMINI_API_KEY.",
+                        style = OwlexType.Hint, color = OwlexColors.TextSecondary
+                    )
+                    Spacer(Modifier.height(OwlexSpace.sm))
+                    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
+                    Box(
+                        Modifier
+                            .fillMaxWidth()
+                            .clip(shape)
+                            .background(OwlexColors.Fill)
+                            .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+                            .padding(horizontal = OwlexSpace.md, vertical = 12.dp)
+                    ) {
+                        if (key.isEmpty()) Text("AIza…", style = OwlexType.Body, color = OwlexColors.TextPlaceholder)
+                        BasicTextField(
+                            value = key,
+                            onValueChange = { key = it.trim(); error = null },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            textStyle = OwlexType.Body.copy(color = OwlexColors.TextPrimary),
+                            cursorBrush = SolidColor(OwlexColors.TextPrimary),
+                            modifier = Modifier.fillMaxWidth()
+                        )
+                    }
+                    error?.let {
+                        Spacer(Modifier.height(OwlexSpace.xs))
+                        Text(it, style = OwlexType.Hint, color = OwlexColors.Error)
+                    }
+                    if (checking) {
+                        Spacer(Modifier.height(OwlexSpace.xs))
+                        Text("Checking with Google…", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = key.isNotBlank() && !checking,
+                    onClick = {
+                        checking = true
+                        scope.launch {
+                            val problem = Gemini.setKey(key)
+                            checking = false
+                            if (problem == null) {
+                                hasKey = true
+                                editing = false
+                                Toast.makeText(context, "Google AI connected", Toast.LENGTH_SHORT).show()
+                            } else {
+                                error = problem
+                            }
+                        }
+                    }
+                ) { Text("Save", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary) }
+            },
+            dismissButton = {
+                TextButton(onClick = { editing = false }, enabled = !checking) {
+                    Text("Cancel", style = OwlexType.Body, color = OwlexColors.TextSecondary)
+                }
+            }
+        )
     }
 }

@@ -65,7 +65,7 @@ class ChatController(
         scope.launch(Dispatchers.IO) { runCatching { ChatStore.write(file, snapshot) }.onFailure { AppLog.e(TAG, "$name: could not save the chat", it) } }
     }
 
-    fun send(text: String, model: OfflineModel?) {
+    fun send(text: String, model: ChatModel?) {
         if (busy) return
         messages += ChatMessage(System.nanoTime(), fromUser = true, text = text)
         save()
@@ -73,7 +73,7 @@ class ChatController(
     }
 
     /** Writes the last reply again (the model samples, so it comes out different). */
-    fun regenerate(model: OfflineModel?) {
+    fun regenerate(model: ChatModel?) {
         if (busy) return
         val last = messages.lastOrNull() ?: return
         if (last.fromUser) return
@@ -92,31 +92,34 @@ class ChatController(
                 }
             }
 
-    private fun reply(model: OfflineModel?) {
+    private fun reply(model: ChatModel?) {
         if (model == null) {
             messages += ChatMessage(
                 System.nanoTime(), fromUser = false, note = true,
-                text = "No model yet. Download one on the Models page (Apps → Models), then pick it below."
+                text = "No model yet. Download one on the Models page (Apps → Models), or add a Google AI key in Settings, then pick it below."
             )
             return
         }
         job = scope.launch {
             busy = true
             try {
-                LlmEngine.ensureLoaded(model)
+                if (model is ChatModel.Local) LlmEngine.ensureLoaded(model.model)
                 // The model may run Linux commands: write, run what it asked, write again.
                 for (step in 0 until MAX_COMMANDS + 1) {
                     val linux = linux()
                     val replyId = System.nanoTime()
                     messages += ChatMessage(replyId, fromUser = false, text = "", streaming = true)
                     val latest = AtomicReference("")
-                    val stats = LlmEngine.generate(
-                        history(),
-                        stopWhen = { linux != null && RUN_BLOCK.containsMatchIn(it) }
-                    ) { text ->
+                    val stopWhen = { text: String -> linux != null && RUN_BLOCK.containsMatchIn(text) }
+                    val onText = { text: String ->
                         latest.set(text)
                         // Updates still queued after the reply ended must not undo its final text.
                         scope.launch { update(replyId) { if (it.streaming) it.copy(text = text) else it } }
+                        Unit
+                    }
+                    val stats = when (model) {
+                        is ChatModel.Local -> LlmEngine.generate(history(), stopWhen = stopWhen, onText = onText).toString()
+                        is ChatModel.Cloud -> Gemini.generate(model.model.id, history(), LlmEngine.temperature(), stopWhen, onText)
                     }
                     val written = latest.get()
                     val command = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
@@ -229,7 +232,10 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
         "less, top, tail -f, python without a script): they hang. Install Python packages with the " +
         "package manager (e.g. apk add py3-flask) or inside a venv. If a command fails, read the error and " +
         "change the approach instead of repeating it. Write files with cat and a heredoc:\n" +
-        "```run\ncat > hello.py <<'EOF'\nprint('hi')\nEOF\n```"
+        "```run\ncat > hello.py <<'EOF'\nprint('hi')\nEOF\n```" +
+        (if (Gemini.key() != null) "\nGEMINI_API_KEY is set in this Linux: programs you write can call Google's Gemini API " +
+            "(https://generativelanguage.googleapis.com, header x-goog-api-key, or the google-genai Python package). " +
+            "Never print the key or write it into files." else "")
 }
 
 /** The app's two conversations: the main chat and the side chat that explains it. */

@@ -48,6 +48,9 @@ object LlmEngine {
     val status: StateFlow<Status> = _status.asStateFlow()
 
     private lateinit var app: Context
+
+    /** The creativity picked in Settings, for every model. */
+    fun temperature(): Float = Settings.temperature(app)
     private var nativeReady = false
     private var handle = 0L
     private var loadedId: String? = null

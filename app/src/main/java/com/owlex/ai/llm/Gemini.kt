@@ -1,0 +1,205 @@
+package com.owlex.ai.llm
+
+import android.content.Context
+import com.owlex.ai.AppLog
+import com.owlex.ai.Settings
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.Locale
+
+/**
+ * Google's Gemini API, with the user's own key (free from Google AI Studio). Its models sit
+ * in the model picker next to the ones on the phone and work everywhere they do: the chat,
+ * the side chat and projects with their Linux. The key never goes in a URL or the log.
+ */
+object Gemini {
+    private const val TAG = "Gemini"
+    private const val BASE = "https://generativelanguage.googleapis.com/v1beta"
+
+    data class Model(val id: String, val name: String)
+
+    /** Used until the key's own list arrives. */
+    private val DEFAULTS = listOf(
+        Model("gemini-2.5-flash", "Gemini 2.5 Flash"),
+        Model("gemini-2.5-flash-lite", "Gemini 2.5 Flash-Lite"),
+        Model("gemini-2.5-pro", "Gemini 2.5 Pro")
+    )
+
+    private lateinit var app: Context
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    private val _models = MutableStateFlow<List<Model>>(emptyList())
+    /** The models the key can use; empty without a key. */
+    val models: StateFlow<List<Model>> = _models.asStateFlow()
+
+    fun init(context: Context) {
+        app = context.applicationContext
+        if (key() == null) return
+        _models.value = Settings.geminiModels(app)?.let(::parseCached) ?: DEFAULTS
+        scope.launch { runCatching { refresh() } }
+    }
+
+    fun key(): String? = if (::app.isInitialized) Settings.googleKey(app) else null
+
+    /** Checks [key] with Google, saves it and loads its models; returns an error, or null. */
+    suspend fun setKey(key: String): String? = withContext(Dispatchers.IO) {
+        val list = try {
+            listModels(key.trim())
+        } catch (e: Exception) {
+            return@withContext e.message ?: "Could not reach Google"
+        }
+        Settings.setGoogleKey(app, key.trim())
+        save(list)
+        com.owlex.ai.linux.LinuxEnv.stopAllModelShells()
+        AppLog.i(TAG, "Key saved; ${list.size} models")
+        null
+    }
+
+    fun removeKey() {
+        Settings.setGoogleKey(app, null)
+        Settings.setGeminiModels(app, null)
+        _models.value = emptyList()
+        com.owlex.ai.linux.LinuxEnv.stopAllModelShells()
+        AppLog.i(TAG, "Key removed")
+    }
+
+    suspend fun refresh() = withContext(Dispatchers.IO) {
+        val key = key() ?: return@withContext
+        save(listModels(key))
+    }
+
+    private fun save(list: List<Model>) {
+        val chosen = list.ifEmpty { DEFAULTS }
+        _models.value = chosen
+        Settings.setGeminiModels(app, JSONArray(chosen.map { JSONObject().put("id", it.id).put("name", it.name) }).toString())
+    }
+
+    private fun parseCached(json: String): List<Model>? = runCatching {
+        val a = JSONArray(json)
+        (0 until a.length()).map { a.getJSONObject(it).let { o -> Model(o.getString("id"), o.getString("name")) } }
+    }.getOrNull()
+
+    private fun open(path: String, key: String, post: String? = null): HttpURLConnection =
+        (URL("$BASE/$path").openConnection() as HttpURLConnection).apply {
+            connectTimeout = 20_000
+            readTimeout = 120_000
+            setRequestProperty("x-goog-api-key", key)
+            if (post != null) {
+                requestMethod = "POST"
+                doOutput = true
+                setRequestProperty("Content-Type", "application/json")
+                outputStream.use { it.write(post.toByteArray()) }
+            }
+        }
+
+    /** The text Google sends with a failed request, made readable. */
+    private fun failure(c: HttpURLConnection): Exception {
+        val code = c.responseCode
+        val body = runCatching { c.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty()
+        val message = runCatching { JSONObject(body).getJSONObject("error").getString("message") }.getOrNull()
+        val text = when (code) {
+            400 -> if (message?.contains("API key", true) == true) "Google says this key is not valid." else message ?: "Bad request"
+            401, 403 -> "Google refused this key: ${message ?: "permission denied"}"
+            429 -> "Google's free limit for this model is used up for now. Wait a minute, or pick another model."
+            else -> "Google answered $code${message?.let { ": $it" } ?: ""}"
+        }
+        AppLog.w(TAG, "HTTP $code: ${message ?: body.take(200)}")
+        return IllegalStateException(text)
+    }
+
+    /** Text models that can chat: Gemini and Gemma, without embeddings, speech or images. */
+    private fun listModels(key: String): List<Model> {
+        val c = open("models?pageSize=200", key)
+        if (c.responseCode != 200) throw failure(c)
+        val models = JSONObject(c.inputStream.bufferedReader().readText()).optJSONArray("models") ?: JSONArray()
+        val skip = listOf("embedding", "tts", "image", "audio", "live", "vision", "aqa", "robotics", "computer-use", "learnlm")
+        return (0 until models.length()).map { models.getJSONObject(it) }.filter { m ->
+            val id = m.getString("name").removePrefix("models/")
+            val methods = m.optJSONArray("supportedGenerationMethods")?.let { a -> (0 until a.length()).map(a::getString) }.orEmpty()
+            "generateContent" in methods && (id.startsWith("gemini") || id.startsWith("gemma")) && skip.none { it in id }
+        }.map { m ->
+            val id = m.getString("name").removePrefix("models/")
+            Model(id, m.optString("displayName").ifBlank { id })
+        }.sortedWith(compareBy({ !it.id.startsWith("gemini") }, { !it.id.contains("flash") }, { it.id }))
+    }
+
+    /**
+     * Writes the reply to [turns] with [modelId], streaming: [onText] gets the whole reply so
+     * far; it ends early when [stopWhen] says so. Returns a short line about it.
+     */
+    suspend fun generate(
+        modelId: String,
+        turns: List<LlmEngine.Turn>,
+        temperature: Float,
+        stopWhen: (String) -> Boolean,
+        onText: (String) -> Unit
+    ): String = withContext(Dispatchers.IO) {
+        val key = key() ?: error("Add your Google AI key in Settings first.")
+        val body = JSONObject()
+        turns.firstOrNull { it.role == "system" }?.let { body.put("systemInstruction", JSONObject().put("parts", JSONArray().put(JSONObject().put("text", it.text)))) }
+        // Gemini wants user and model turns; two in a row of the same role are joined.
+        val contents = JSONArray()
+        var lastRole = ""
+        var lastText = StringBuilder()
+        fun flush() {
+            if (lastRole.isNotEmpty()) contents.put(JSONObject().put("role", lastRole).put("parts", JSONArray().put(JSONObject().put("text", lastText.toString()))))
+        }
+        turns.filter { it.role != "system" }.forEach { t ->
+            val role = if (t.role == "assistant") "model" else "user"
+            if (role == lastRole) lastText.append("\n\n").append(t.text)
+            else { flush(); lastRole = role; lastText = StringBuilder(t.text) }
+        }
+        flush()
+        body.put("contents", contents)
+        body.put("generationConfig", JSONObject().put("temperature", temperature.toDouble()).put("maxOutputTokens", 8192))
+
+        val started = System.currentTimeMillis()
+        val c = open("models/$modelId:streamGenerateContent?alt=sse", key, body.toString())
+        if (c.responseCode != 200) throw failure(c)
+        val text = StringBuilder()
+        var firstAt = 0L
+        var stopped = false
+        try {
+            c.inputStream.bufferedReader().useLines { lines ->
+                for (line in lines) {
+                    currentCoroutineContext().ensureActive()
+                    if (!line.startsWith("data:")) continue
+                    val chunk = runCatching { JSONObject(line.removePrefix("data:").trim()) }.getOrNull() ?: continue
+                    val parts = chunk.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: continue
+                    for (i in 0 until parts.length()) {
+                        val part = parts.getJSONObject(i)
+                        if (part.optBoolean("thought")) continue
+                        text.append(part.optString("text"))
+                    }
+                    if (text.isNotEmpty()) {
+                        if (firstAt == 0L) firstAt = System.currentTimeMillis()
+                        val all = text.toString()
+                        onText(all)
+                        if (stopWhen(all)) { stopped = true; break }
+                    }
+                }
+            }
+        } finally {
+            c.disconnect()
+        }
+        val ended = System.currentTimeMillis()
+        val line = String.format(
+            Locale.US, "%d characters · started in %.1f s · %.1f s in all",
+            text.length, ((if (firstAt > 0) firstAt else ended) - started) / 1000.0, (ended - started) / 1000.0
+        )
+        AppLog.i(TAG, "Reply from $modelId: $line${if (stopped) ", stopped at a command" else ""}")
+        line
+    }
+}

@@ -358,6 +358,11 @@ object LinuxEnv {
             add("COLORTERM=truecolor")
             add("LANG=C.UTF-8")
             add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
+            // The user's Google AI key, for programs that call Gemini (set in Settings).
+            Settings.googleKey(app)?.let { key ->
+                add("GEMINI_API_KEY=$key")
+                add("GOOGLE_API_KEY=$key")
+            }
             addAll(command)
         }
     }
@@ -470,6 +475,12 @@ object LinuxEnv {
     /** Ends the model's shell in [key] (and what it started in the background). */
     fun stopModelShell(key: String) {
         synchronized(shellLocks) { modelShells.remove(key) }?.stop()
+    }
+
+    /** Ends every model shell, so the next ones start with new settings (the Google key). */
+    fun stopAllModelShells() {
+        val all = synchronized(shellLocks) { modelShells.values.toList().also { modelShells.clear() } }
+        all.forEach { it.stop() }
     }
 
     /** The folder the model's next command in [key] starts in. */
