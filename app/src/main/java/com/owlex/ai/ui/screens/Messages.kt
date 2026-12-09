@@ -228,7 +228,7 @@ private fun AssistantMessage(
         if (shown.isNotBlank()) SelectionContainer { MarkdownView(shown) }
         if (message.streaming && (shown.isBlank() || message.text.contains("```run"))) {
             if (shown.isNotBlank()) Spacer(Modifier.height(OwlexSpace.xs))
-            Working()
+            Working(message.status)
         }
         if (!message.streaming && showActions) {
             Spacer(Modifier.height(OwlexSpace.xs))
@@ -288,7 +288,7 @@ private fun liveLabel(step: ChatMessage): String = when {
         is Action.MakeDir -> "Creating ${a.path}"
         Action.Command -> "Running ${step.command.orEmpty().lineSequence().first().take(60)}"
     }
-    else -> "Thinking"
+    else -> step.status ?: "Thinking"
 }
 
 /**
@@ -568,7 +568,7 @@ private fun ReplyAction(icon: ImageVector, description: String, onClick: () -> U
 
 /** The clay star that breathes while Owly thinks, then "Thinking…". */
 @Composable
-private fun Working() {
+private fun Working(status: String? = null) {
     val transition = rememberInfiniteTransition(label = "working")
     val scale by transition.animateFloat(
         initialValue = 0.75f, targetValue = 1.1f,
@@ -586,7 +586,7 @@ private fun Working() {
         )
         Spacer(Modifier.width(OwlexSpace.xs))
         Text(
-            "Thinking" + ".".repeat(dots.toInt().coerceAtMost(3)),
+            status ?: ("Thinking" + ".".repeat(dots.toInt().coerceAtMost(3))),
             style = OwlexType.Body,
             color = OwlexColors.TextTertiary
         )

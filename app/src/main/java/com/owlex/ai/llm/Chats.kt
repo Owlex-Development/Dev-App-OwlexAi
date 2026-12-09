@@ -35,7 +35,9 @@ data class ChatMessage(
     val exitCode: Int? = null,
     val output: String? = null,
     /** The folder the command started in. */
-    val cwd: String? = null
+    val cwd: String? = null,
+    /** While waiting: why (Google busy, trying again). Not saved. */
+    val status: String? = null
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -121,12 +123,26 @@ class ChatController(
                         scope.launch { update(replyId) { if (it.streaming) it.copy(text = text) else it } }
                         Unit
                     }
-                    val stats = Gemini.generate(model.id, history(), Gemini.temperature(), stopWhen, onText)
+                    val onWait = { line: String? ->
+                        scope.launch { update(replyId) { if (it.streaming) it.copy(status = line) else it } }
+                        Unit
+                    }
+                    var used = model
+                    val stats = try {
+                        Gemini.generate(model.id, history(), Gemini.temperature(), stopWhen, onText, onWait)
+                    } catch (e: Gemini.Busy) {
+                        // Still busy after the retries: this reply goes to another free model.
+                        val other = fallbackFor(model) ?: throw e
+                        AppLog.w(TAG, "$name: ${model.id} busy, using ${other.id}")
+                        used = other
+                        onWait("${model.name} is busy, asking ${other.name}…")
+                        Gemini.generate(other.id, history(), Gemini.temperature(), stopWhen, onText, onWait)
+                    }
                     val written = latest.get()
                     val command = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
                     // Keep the reply up to the end of the command block: what follows is made up.
                     val shown = command?.let { written.substring(0, it.range.last + 1) } ?: written
-                    update(replyId) { it.copy(text = shown, streaming = false, stats = "${model.name} · $stats") }
+                    update(replyId) { it.copy(text = shown, streaming = false, stats = "${used.name} · $stats", status = null) }
                     if (command == null) break
 
                     val toolId = System.nanoTime()
@@ -172,6 +188,13 @@ class ChatController(
                 }
             }
         }
+    }
+
+    /** Another free model to ask when [model] stays busy: Flash for Flash-Lite and the other way round. */
+    private fun fallbackFor(model: Gemini.Model): Gemini.Model? {
+        val others = Gemini.models.value.filter { it.id != model.id && !it.id.startsWith("gemma") }
+        val lite = "flash-lite" in model.id
+        return others.firstOrNull { "flash" in it.id && ("flash-lite" in it.id) != lite } ?: others.firstOrNull()
     }
 
     fun stop() {

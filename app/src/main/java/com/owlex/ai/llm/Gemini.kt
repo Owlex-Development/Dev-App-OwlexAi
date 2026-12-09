@@ -126,6 +126,12 @@ object Gemini {
             }
         }
 
+    /** Google's servers are overloaded or failed for a moment: worth trying again. */
+    class Busy(message: String) : Exception(message)
+
+    /** Waits before each new try when Google is busy. */
+    private val RETRY_SECONDS = listOf(3, 6, 12)
+
     /** The text Google sends with a failed request, made readable. */
     private fun failure(c: HttpURLConnection, modelId: String? = null): Exception {
         val code = c.responseCode
@@ -145,6 +151,7 @@ object Gemini {
             else -> "Google answered $code${message?.let { ": $it" } ?: ""}"
         }
         AppLog.w(TAG, "HTTP $code: ${message ?: body.take(200)}")
+        if (code == 500 || code == 502 || code == 503 || code == 504) return Busy("Google's servers are busy right now ($code). Try again in a moment.")
         return IllegalStateException(text)
     }
 
@@ -179,7 +186,9 @@ object Gemini {
         turns: List<Turn>,
         temperature: Float,
         stopWhen: (String) -> Boolean,
-        onText: (String) -> Unit
+        onText: (String) -> Unit,
+        /** A line about waiting for Google (busy, trying again), or null once it answers. */
+        onWait: (String?) -> Unit = {}
     ): String = withContext(Dispatchers.IO) {
         val key = key() ?: error("Add your Google AI key in Settings first.")
         val body = JSONObject()
@@ -201,8 +210,30 @@ object Gemini {
         body.put("generationConfig", JSONObject().put("temperature", temperature.toDouble()).put("maxOutputTokens", 8192))
 
         val started = System.currentTimeMillis()
-        val c = open("models/$modelId:streamGenerateContent?alt=sse", key, body.toString())
-        if (c.responseCode != 200) throw failure(c, modelId)
+        // Busy servers and dropped connections are tried again a few times, waiting longer
+        // each time, before giving up.
+        var attempt = 0
+        var ok: HttpURLConnection? = null
+        while (ok == null) {
+            val problem: Exception = try {
+                val conn = open("models/$modelId:streamGenerateContent?alt=sse", key, body.toString())
+                if (conn.responseCode == 200) { ok = conn; continue }
+                failure(conn, modelId).also { conn.disconnect() }
+            } catch (e: java.io.IOException) {
+                AppLog.w(TAG, "$modelId: connection failed: ${e.message}")
+                Busy("Could not reach Google: ${e.message ?: e.javaClass.simpleName}")
+            }
+            if (problem !is Busy || attempt >= RETRY_SECONDS.size) { onWait(null); throw problem }
+            val wait = RETRY_SECONDS[attempt++]
+            AppLog.i(TAG, "$modelId busy; try ${attempt + 1} of ${RETRY_SECONDS.size + 1} in $wait s")
+            for (left in wait downTo 1) {
+                onWait("Google is busy, trying again in $left s (${attempt}/${RETRY_SECONDS.size})")
+                kotlinx.coroutines.delay(1000)
+            }
+            onWait("Trying again…")
+        }
+        onWait(null)
+        val c: HttpURLConnection = ok
         val text = StringBuilder()
         var firstAt = 0L
         var stopped = false
