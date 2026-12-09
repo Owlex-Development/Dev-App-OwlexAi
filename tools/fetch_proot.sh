@@ -9,10 +9,13 @@
 #   libtalloc.so, libandroid-shmem.so  the libraries proot needs
 # proot asks for "libtalloc.so.2" by name; patchelf points it at "libtalloc.so".
 #
-# Needs: curl, ar, tar with xz, patchelf. Run from the repository root.
+# Needs: curl, ar, tar with xz, patchelf, git, python3, make and the Android NDK. Run from the
+# repository root.
 set -euo pipefail
 
 REPO="https://packages.termux.dev/apt/termux-main"
+# The Termux proot release the app builds on.
+PROOT_TAG="v5.1.107.104"
 OUT="app/src/main/jniLibs/arm64-v8a"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT
@@ -37,14 +40,34 @@ extract() {
     (cd "$WORK/$name" && ar x "../$name.deb" && tar -xf data.tar.*)
 }
 
-extract proot
 extract libtalloc
 extract libandroid-shmem
 
 PREFIX="data/data/com.termux/files/usr"
+
+# proot itself is built from Termux's source with the app's isolation extension
+# (tools/proot): each Linux only sees and signals its own processes, only reaches its own
+# local ports, and cannot reach the phone's private networks.
 mkdir -p "$OUT"
-cp "$WORK/proot/$PREFIX/bin/proot" "$OUT/libproot.so"
-cp "$WORK/proot/$PREFIX/libexec/proot/loader" "$OUT/libproot-loader.so"
+NDK="${ANDROID_NDK:-$ANDROID_HOME/ndk/30.0.16248370}"
+TC="$NDK/toolchains/llvm/prebuilt/linux-x86_64/bin"
+[ -x "$TC/aarch64-linux-android24-clang" ] || { echo "NDK not found at $NDK" >&2; exit 1; }
+git clone -q --depth 1 --branch "$PROOT_TAG" https://github.com/termux/proot "$WORK/proot-src"
+python3 "$(dirname "$0")/proot/patch.py" "$WORK/proot-src"
+mkdir -p "$WORK/link"
+ln -s "$(find "$WORK/libtalloc/$PREFIX/lib" -name 'libtalloc.so.*' -type f | head -n 1)" "$WORK/link/libtalloc.so"
+ln -s "$WORK/libandroid-shmem/$PREFIX/lib/libandroid-shmem.so" "$WORK/link/libandroid-shmem.so"
+(
+    cd "$WORK/proot-src/src"
+    export CC="$TC/aarch64-linux-android24-clang" LD="$TC/aarch64-linux-android24-clang"
+    export STRIP="$TC/llvm-strip" OBJCOPY="$TC/llvm-objcopy" OBJDUMP="$TC/llvm-objdump"
+    export CPPFLAGS="-DARG_MAX=131072 -DVERSION=\\\"${PROOT_TAG#v}-owlex\\\" -I$WORK/libtalloc/$PREFIX/include -I$WORK/libandroid-shmem/$PREFIX/include"
+    export LDFLAGS="-L$WORK/link"
+    export PROOT_UNBUNDLE_LOADER=/owlex/unused
+    make -j"$(nproc)" PROOT_WITH_LIBANDROID_SHMEM=true proot
+)
+"$TC/llvm-strip" -o "$OUT/libproot.so" "$WORK/proot-src/src/proot"
+cp "$WORK/proot-src/src/loader/loader" "$OUT/libproot-loader.so"
 talloc="$(find "$WORK/libtalloc/$PREFIX/lib" -name 'libtalloc.so.*' -type f | head -n 1)"
 cp "$talloc" "$OUT/libtalloc.so"
 cp "$WORK/libandroid-shmem/$PREFIX/lib/libandroid-shmem.so" "$OUT/libandroid-shmem.so"
