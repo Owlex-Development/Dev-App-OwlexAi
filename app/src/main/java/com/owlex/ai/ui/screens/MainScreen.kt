@@ -164,7 +164,8 @@ fun MainScreen(
             SideDrawer(
                 onOpenSettings = { fromDrawer(onOpenSettings) },
                 onOpenLog = { fromDrawer(onOpenLog) },
-                onCheckUpdates = { fromDrawer(onCheckUpdates) }
+                onCheckUpdates = { fromDrawer(onCheckUpdates) },
+                onOpenLinux = { fromDrawer { onOpenApp("terminal") } }
             )
         }
     ) {
@@ -298,7 +299,12 @@ private fun TopBar(
 
 /** The side menu: square edges, full height, opened by the menu button. */
 @Composable
-private fun SideDrawer(onOpenSettings: () -> Unit, onOpenLog: () -> Unit, onCheckUpdates: () -> Unit) {
+private fun SideDrawer(
+    onOpenSettings: () -> Unit,
+    onOpenLog: () -> Unit,
+    onCheckUpdates: () -> Unit,
+    onOpenLinux: () -> Unit
+) {
     ModalDrawerSheet(
         drawerShape = RectangleShape,
         drawerContainerColor = OwlexColors.Surface,
@@ -314,6 +320,7 @@ private fun SideDrawer(onOpenSettings: () -> Unit, onOpenLog: () -> Unit, onChec
             )
             Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Divider))
             Spacer(Modifier.height(OwlexSpace.xs))
+            DrawerRow("Linux terminal", Iconsax.Terminal, onOpenLinux)
             DrawerRow("Settings", Iconsax.Setting, onOpenSettings)
             DrawerRow("Log", Iconsax.Document, onOpenLog)
             DrawerRow("Check for updates", Iconsax.Import, onCheckUpdates)

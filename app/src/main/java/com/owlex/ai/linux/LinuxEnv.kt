@@ -6,6 +6,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.owlex.ai.AppLog
+import com.owlex.ai.LogUploader
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -66,11 +67,13 @@ object LinuxEnv {
     fun init(context: Context) {
         app = context.applicationContext
         _state.value = if (marker.exists()) State.Ready(marker.readText().trim()) else State.NotInstalled
+        AppLog.i(TAG, "Linux: ${if (marker.exists()) "installed (${marker.readText().trim()})" else "not installed"}")
     }
 
     /** Downloads and unpacks Alpine Linux, then starts the shell. */
     fun install() {
         if (_state.value is State.Installing) return
+        AppLog.i(TAG, "Install requested")
         scope.launch {
             try {
                 _state.value = State.Installing("Finding the latest Alpine Linux", 0, 0)
@@ -105,6 +108,9 @@ object LinuxEnv {
             } catch (e: Exception) {
                 AppLog.e(TAG, "Install failed", e)
                 _state.value = State.Failed(e.message ?: e.javaClass.simpleName)
+            } finally {
+                // So the result is on GitHub right away, without waiting a minute.
+                LogUploader.uploadNow()
             }
         }
     }
@@ -199,6 +205,7 @@ object LinuxEnv {
     /** Starts the shell, unless it is already running. */
     fun start() {
         if (running || _state.value !is State.Ready) return
+        AppLog.i(TAG, "Starting the shell")
         val libs = app.applicationInfo.nativeLibraryDir
         val tmp = File(app.cacheDir, "proot").apply { mkdirs() }
         val command = listOf(

@@ -47,6 +47,7 @@ import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import com.owlex.ai.AppLog
 import com.owlex.ai.linux.LinuxEnv
 import com.owlex.ai.ui.components.Chip
 import com.owlex.ai.ui.components.HintText
@@ -114,6 +115,7 @@ fun TerminalScreen(onBack: () -> Unit) {
 @Composable
 fun TerminalContent() {
     val state by LinuxEnv.state.collectAsState()
+    LaunchedEffect(Unit) { AppLog.i("Linux", "Terminal opened: ${LinuxEnv.state.value}") }
     when (val s = state) {
         is LinuxEnv.State.Ready -> Shell()
         is LinuxEnv.State.Installing -> Centered {
