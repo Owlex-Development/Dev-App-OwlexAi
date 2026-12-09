@@ -21,8 +21,9 @@ object AppLog {
     private const val DIR_NAME = "logs"
     private const val LEGACY_FILE = "app.log"
     const val KEEP_SESSIONS = 5
-    private const val MAX_BYTES = 300 * 1024L
-    private const val KEEP_BYTES = 150 * 1024L
+    // Big enough for whole chats: messages, replies and command output are all logged.
+    private const val MAX_BYTES = 3 * 1024 * 1024L
+    private const val KEEP_BYTES = 2 * 1024 * 1024L
     private const val LOGCAT_LINES = 1500
 
     private val writer = Executors.newSingleThreadExecutor { r -> Thread(r, "AppLog").apply { isDaemon = true } }
@@ -92,6 +93,11 @@ object AppLog {
     fun w(tag: String, msg: String) { Log.w(tag, msg); record("W", tag, msg, null) }
     fun e(tag: String, msg: String) { Log.e(tag, msg); record("E", tag, msg, null) }
 
+    /** Logs at [level] (V, D, I, W or E). */
+    fun log(level: String, tag: String, msg: String) = when (level) {
+        "E" -> e(tag, msg); "W" -> w(tag, msg); "D" -> d(tag, msg); "V" -> v(tag, msg); else -> i(tag, msg)
+    }
+
     fun d(tag: String, msg: String, tr: Throwable?) { Log.d(tag, msg, tr); record("D", tag, msg, tr) }
     fun w(tag: String, msg: String, tr: Throwable?) { Log.w(tag, msg, tr); record("W", tag, msg, tr) }
     fun e(tag: String, msg: String, tr: Throwable?) { Log.e(tag, msg, tr); record("E", tag, msg, tr) }
@@ -100,6 +106,8 @@ object AppLog {
         val line = format(level, tag, msg, tr)
         revision++
         writer.execute { append(line) }
+        // An error: a picture of the screen it happened on, for the GitHub log.
+        if (level == "E" && tag != "CRASH") runCatching { Screenshots.onError(tag) }
     }
 
     private fun format(level: String, tag: String, msg: String, tr: Throwable?): String {

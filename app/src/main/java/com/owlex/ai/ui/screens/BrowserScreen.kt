@@ -370,11 +370,27 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
                                     if (isAllowed(request.url)) {
                                         return if (request.url.scheme == "http" && request.method == "GET") fetchLocal(request, ::isAllowed) else null
                                     }
-                                    view.post { blocked++; lastBlocked = request.url.toString() }
+                                    AppLog.i("Browser", "Blocked ${request.method} ${request.url}")
+                                view.post { blocked++; lastBlocked = request.url.toString() }
                                     return blockedResponse()
                                 }
 
+                                override fun onPageFinished(view: WebView, url: String?) {
+                                    AppLog.i("Browser", "Loaded $url · ${view.title}")
+                                }
+
+                                override fun onReceivedError(view: WebView, request: WebResourceRequest, error: android.webkit.WebResourceError) {
+                                    AppLog.w("Browser", "Could not load ${request.url}: ${error.errorCode} ${error.description}")
+                                }
+
+                                override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
+                                    if (response.statusCode != 403 || response.reasonPhrase != "Blocked") {
+                                        AppLog.w("Browser", "HTTP ${response.statusCode} for ${request.url}")
+                                    }
+                                }
+
                                 override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
+                                    AppLog.i("Browser", "Opening $url")
                                     url?.let { Uri.parse(it) }?.takeIf { it.host == "127.0.0.1" }?.let { u ->
                                         address = (u.encodedPath ?: "/") + (u.encodedQuery?.let { "?$it" } ?: "")
                                     }
@@ -386,7 +402,14 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
                             }
                             webChromeClient = object : WebChromeClient() {
                                 override fun onProgressChanged(view: WebView, newProgress: Int) { progress = newProgress }
-                                override fun onPermissionRequest(request: PermissionRequest) { request.deny() }
+                                override fun onPermissionRequest(request: PermissionRequest) {
+                                    AppLog.i("Browser", "Denied a page's request for ${request.resources.joinToString()}")
+                                    request.deny()
+                                }
+                                override fun onConsoleMessage(message: android.webkit.ConsoleMessage): Boolean {
+                                    AppLog.i("Browser", "Console ${message.messageLevel()}: ${message.message()} (${message.sourceId()}:${message.lineNumber()})")
+                                    return true
+                                }
                             }
                             setDownloadListener { _, _, _, _, _ -> }
                             webView = this

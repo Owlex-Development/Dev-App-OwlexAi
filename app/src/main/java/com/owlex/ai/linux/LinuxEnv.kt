@@ -584,7 +584,7 @@ object LinuxEnv {
     ): CommandResult =
         withContext(Dispatchers.IO) {
             if (!env.rootfs.isDirectory) error("This project's Linux is missing.")
-            AppLog.i(TAG, "Model runs in ${env.key}: ${command.take(200)}")
+            AppLog.i(TAG, "Model runs in ${env.key}:\n${command.take(20_000)}")
             val startCwd = modelCwd(env.key)
             updateTerm(env) { it.copy(command = command, cwd = startCwd, live = "") }
             var finalText = ""

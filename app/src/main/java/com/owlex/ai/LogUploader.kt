@@ -46,7 +46,9 @@ object LogUploader {
     val status: StateFlow<String> = _status.asStateFlow()
 
     private lateinit var app: Context
-    private lateinit var folder: String
+    /** This device's folder in [REPO]: logs/<model>-<id>. */
+    lateinit var folder: String
+        private set
     private var uploadedRevision = -1L
     private var started = false
 
@@ -122,7 +124,10 @@ object LogUploader {
             for (i in 0 until files.length()) {
                 val entry = files.getJSONObject(i)
                 val name = entry.getString("name")
-                if (name !in keep) delete("$folder/$name", entry.getString("sha"))
+                // Only old launch logs: request.txt and the screens folder stay.
+                if (entry.optString("type") == "file" && name.endsWith(".log") && name !in keep) {
+                    delete("$folder/$name", entry.getString("sha"))
+                }
             }
         }
         listOf("$folder.log", "$folder-last-crash.log").forEach { legacy ->
@@ -131,6 +136,31 @@ object LogUploader {
     }
 
     private fun api(path: String) = "https://api.github.com/repos/$REPO/contents/$path"
+
+    /** The text of [path] in [REPO] and its sha, or null when it does not exist. */
+    fun read(path: String): Pair<String, String>? = runCatching {
+        val connection = open(api(path), "GET")
+        if (connection.responseCode != 200) return null
+        val json = JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
+        String(Base64.decode(json.getString("content"), Base64.DEFAULT)) to json.getString("sha")
+    }.getOrNull()
+
+    /** The files in the folder [path] of [REPO], name to sha, oldest name first. */
+    fun list(path: String): List<Pair<String, String>> = runCatching {
+        val connection = open(api(path), "GET")
+        if (connection.responseCode != 200) return emptyList()
+        val files = JSONArray(connection.inputStream.bufferedReader().use { it.readText() })
+        (0 until files.length()).map { files.getJSONObject(it) }
+            .filter { it.optString("type") == "file" }
+            .map { it.getString("name") to it.getString("sha") }
+            .sortedBy { it.first }
+    }.getOrDefault(emptyList())
+
+    /** Deletes [path] from [REPO]. */
+    fun remove(path: String, sha: String) = delete(path, sha)
+
+    /** Creates or overwrites [path] in [REPO] with [bytes]. */
+    fun putBytes(path: String, bytes: ByteArray, message: String): Boolean = put(path, bytes, message)
 
     private fun delete(path: String, sha: String) {
         runCatching {
@@ -145,11 +175,14 @@ object LogUploader {
     }
 
     /** Creates or overwrites [filePath] in [REPO] through the GitHub contents API. */
-    private fun put(filePath: String, text: String): Boolean = try {
+    private fun put(filePath: String, text: String): Boolean =
+        put(filePath, text.toByteArray(), "Log from ${Build.MANUFACTURER} ${Build.MODEL}")
+
+    private fun put(filePath: String, bytes: ByteArray, message: String): Boolean = try {
         val api = api(filePath)
         val body = JSONObject()
-            .put("message", "Log from ${Build.MANUFACTURER} ${Build.MODEL}")
-            .put("content", Base64.encodeToString(text.toByteArray(), Base64.NO_WRAP))
+            .put("message", message)
+            .put("content", Base64.encodeToString(bytes, Base64.NO_WRAP))
         currentSha(api)?.let { body.put("sha", it) }
 
         val connection = open(api, "PUT").apply {

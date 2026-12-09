@@ -91,6 +91,14 @@ class MainActivity : ComponentActivity() {
 
                 if (stack.size > 1) BackHandler { back() }
 
+                // Named for the log and for pictures asked for from GitHub.
+                val screenName = when (stack.last()) {
+                    Screen.Main -> if (target.startsWith("p:")) "Project chat" else "Chat"
+                    Screen.ModelTerminal -> "Model terminal"
+                    else -> stack.last().name
+                }
+                androidx.compose.runtime.LaunchedEffect(screenName) { Screenshots.onScreen(screenName) }
+
                 saved.SaveableStateProvider(stack.last().name) {
                     when (stack.last()) {
                         Screen.Main -> HomeScreen(
@@ -151,6 +159,16 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        Screenshots.attach(this)
+    }
+
+    override fun onPause() {
+        Screenshots.detach(this)
+        super.onPause()
     }
 
     override fun onStop() {

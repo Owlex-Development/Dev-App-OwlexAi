@@ -75,6 +75,7 @@ class ChatController(
     fun send(text: String, model: Gemini.Model?) {
         if (busy) return
         messages += ChatMessage(System.nanoTime(), fromUser = true, text = text)
+        AppLog.i("Chat", "$name · user: $text")
         save()
         reply(model)
     }
@@ -155,6 +156,7 @@ class ChatController(
                     // Keep the reply up to the end of the command block: what follows is made up.
                     val shown = command?.let { written.substring(0, it.range.last + 1) } ?: written
                     update(replyId) { it.copy(text = shown, streaming = false, stats = "${used.name} · $stats", status = null) }
+                    AppLog.i("Chat", "$name · Owly (${used.id}): $shown")
                     if (command == null) break
 
                     val toolId = System.nanoTime()
@@ -173,6 +175,12 @@ class ChatController(
                         onSuccess = { r ->
                             val status = if (r.timedOut) "stopped after the time limit" else "exit code ${r.exitCode}"
                             val output = r.output.ifBlank { "(no output)" }.trimEnd()
+                            // A failed command is logged in full, so its cause can be read later.
+                            val failed = r.timedOut || r.exitCode != 0
+                            AppLog.log(
+                                if (failed) "W" else "I", "Chat",
+                                "$name · command $status${if (failed) " — full output:" else ":"}\n" + if (failed) output else forModel(output)
+                            )
                             update(toolId) {
                                 it.copy(
                                     text = "$status\n${forModel(output)}", streaming = false,
@@ -182,6 +190,7 @@ class ChatController(
                         },
                         onFailure = { e ->
                             val output = "could not run: ${e.message}"
+                            AppLog.e("Chat", "$name · command $output", e)
                             update(toolId) { it.copy(text = output, streaming = false, exitCode = -1, output = output) }
                         }
                     )
