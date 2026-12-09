@@ -85,7 +85,7 @@ private fun Block(block: MdBlock, color: Color, depth: Int) {
         }
         is MdBlock.Paragraph -> Text(inline(block.text), Modifier.fillMaxWidth(), style = OwlexType.Body, color = color)
         is MdBlock.Code -> CodeBlock(block.language, block.code)
-        is MdBlock.Quote -> Row(Modifier.height(IntrinsicSize.Min)) {
+        is MdBlock.Quote -> Callout.of(block)?.let { (callout, rest) -> CalloutBlock(callout, rest, color, depth) } ?: Row(Modifier.height(IntrinsicSize.Min)) {
             Box(Modifier.width(3.dp).fillMaxHeight().clip(RoundedCornerShape(2.dp)).background(OwlexColors.FillSelected))
             Spacer(Modifier.width(OwlexSpace.sm))
             Blocks(block.blocks, Modifier.weight(1f), OwlexColors.TextSecondary, depth)
@@ -111,6 +111,43 @@ private fun Block(block: MdBlock, color: Color, depth: Int) {
         }
         is MdBlock.Table -> MarkdownTable(block, color)
         MdBlock.Rule -> Box(Modifier.fillMaxWidth().padding(vertical = 4.dp).height(OwlexSize.Hairline).background(OwlexColors.Border))
+    }
+}
+
+/** GitHub-style alerts: a quote that opens with [!TIP], [!NOTE], [!WARNING]… */
+private enum class Callout(val label: String, val color: Color) {
+    Note("NOTE", Color(0xFF2F81F7)),
+    Tip("TIP", Color(0xFF2DA44E)),
+    Important("IMPORTANT", Color(0xFF8250DF)),
+    Warning("WARNING", Color(0xFFD29922)),
+    Caution("CAUTION", Color(0xFFE5484D));
+
+    companion object {
+        private val MARK = Regex("""^\s*\[!(NOTE|TIP|IMPORTANT|WARNING|CAUTION)]\s*""", RegexOption.IGNORE_CASE)
+
+        /** The callout and the quote's blocks without the marker, or null for a plain quote. */
+        fun of(quote: MdBlock.Quote): Pair<Callout, List<MdBlock>>? {
+            val first = quote.blocks.firstOrNull() as? MdBlock.Paragraph ?: return null
+            val match = MARK.find(first.text) ?: return null
+            val callout = entries.first { it.label == match.groupValues[1].uppercase() }
+            val text = first.text.substring(match.range.last + 1).trim()
+            val rest = (if (text.isEmpty()) emptyList() else listOf(MdBlock.Paragraph(text))) + quote.blocks.drop(1)
+            return callout to rest
+        }
+    }
+}
+
+/** A colored bar on the start side, the label in that color, then the text. */
+@Composable
+private fun CalloutBlock(callout: Callout, blocks: List<MdBlock>, color: Color, depth: Int) {
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Box(Modifier.width(3.dp).fillMaxHeight().background(callout.color))
+        Spacer(Modifier.width(OwlexSpace.md))
+        Column(Modifier.weight(1f).padding(vertical = 2.dp)) {
+            Text(callout.label, style = OwlexType.Hint, color = callout.color)
+            Spacer(Modifier.height(2.dp))
+            Blocks(blocks, Modifier.fillMaxWidth(), color, depth)
+        }
     }
 }
 

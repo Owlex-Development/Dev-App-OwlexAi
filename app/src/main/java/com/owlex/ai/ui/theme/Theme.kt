@@ -1,6 +1,8 @@
 package com.owlex.ai.ui.theme
 
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Typography
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
@@ -31,7 +33,20 @@ fun OwlexTheme(dark: Boolean, content: @Composable () -> Unit) {
                 outline = palette.border,
                 error = OwlexColors.Error
             ),
+            typography = AppTypography,
             content = content
         )
     }
+}
+
+/** Material's text styles, all in the app's Comic font, so stock widgets use it too. */
+private val AppTypography: Typography = Typography().let { t ->
+    fun TextStyle.comic() = copy(fontFamily = OwlexType.Family)
+    Typography(
+        displayLarge = t.displayLarge.comic(), displayMedium = t.displayMedium.comic(), displaySmall = t.displaySmall.comic(),
+        headlineLarge = t.headlineLarge.comic(), headlineMedium = t.headlineMedium.comic(), headlineSmall = t.headlineSmall.comic(),
+        titleLarge = t.titleLarge.comic(), titleMedium = t.titleMedium.comic(), titleSmall = t.titleSmall.comic(),
+        bodyLarge = t.bodyLarge.comic(), bodyMedium = t.bodyMedium.comic(), bodySmall = t.bodySmall.comic(),
+        labelLarge = t.labelLarge.comic(), labelMedium = t.labelMedium.comic(), labelSmall = t.labelSmall.comic()
+    )
 }

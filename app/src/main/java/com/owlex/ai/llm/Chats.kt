@@ -29,7 +29,12 @@ data class ChatMessage(
     /** Model and speed of a finished reply, shown under it. */
     val stats: String? = null,
     /** Output of a Linux command the model ran: sent back to the model as the next turn. */
-    val tool: Boolean = false
+    val tool: Boolean = false,
+    /** For a command: what ran, where, and how it ended (null while it runs). */
+    val command: String? = null,
+    val distro: String? = null,
+    val exitCode: Int? = null,
+    val output: String? = null
 )
 
 /** One conversation: its messages, and sending to the selected on-device model. */
@@ -103,19 +108,28 @@ class ChatController(
                     if (command == null) break
 
                     val toolId = System.nanoTime()
+                    val script = command.groupValues[1].trim()
                     messages += ChatMessage(
                         toolId, fromUser = false, tool = true, streaming = true,
-                        text = "_Running in ${linux!!.name}…_"
+                        text = "", command = script, distro = linux!!.name
                     )
-                    val result = runCatching { LinuxEnv.run(command.groupValues[1].trim()) }
-                    val text = result.fold(
+                    val result = runCatching { LinuxEnv.run(script) }
+                    result.fold(
                         onSuccess = { r ->
                             val status = if (r.timedOut) "stopped after the time limit" else "exit code ${r.exitCode}"
-                            "**${linux.name}** · $status\n```text\n${r.output.ifBlank { "(no output)" }.trimEnd()}\n```"
+                            val output = r.output.ifBlank { "(no output)" }.trimEnd()
+                            update(toolId) {
+                                it.copy(
+                                    text = "$status\n$output", streaming = false,
+                                    exitCode = if (r.timedOut) -1 else r.exitCode, output = output
+                                )
+                            }
                         },
-                        onFailure = { "**${linux.name}** · could not run: ${it.message}" }
+                        onFailure = { e ->
+                            val output = "could not run: ${e.message}"
+                            update(toolId) { it.copy(text = output, streaming = false, exitCode = -1, output = output) }
+                        }
                     )
-                    update(toolId) { it.copy(text = text, streaming = false) }
                 }
             } catch (e: CancellationException) {
                 AppLog.i(TAG, "$name: reply stopped")

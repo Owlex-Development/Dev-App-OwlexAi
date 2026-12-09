@@ -138,6 +138,8 @@ object LinuxEnv {
     }
 
     fun uninstall(d: Distro) {
+        // Sessions live on the main thread's list; their shells must end before the files go.
+        TerminalSessions.closeAll(d.id)
         scope.launch {
             markerOf(d).delete()
             dirOf(d).deleteRecursively()

@@ -193,6 +193,58 @@ object ModelCatalog {
             url = "https://huggingface.co/bartowski/Qwen2.5-7B-Instruct-GGUF/resolve/main/Qwen2.5-7B-Instruct-Q4_K_M.gguf"
         ),
         OfflineModel(
+            id = "qwen2.5-coder-0.5b",
+            name = "Qwen2.5 Coder 0.5B Instruct",
+            maker = "Alibaba Qwen",
+            description = "The smallest coder: quick shell commands, short scripts and fixes on any phone.",
+            supports = listOf("Code", "Shell", "Chat"),
+            parameters = "0.5B",
+            contextTokens = "32K",
+            quantization = "Q4_K_M",
+            sizeBytes = 491_400_000L,
+            license = "Apache 2.0",
+            url = "https://huggingface.co/Qwen/Qwen2.5-Coder-0.5B-Instruct-GGUF/resolve/main/qwen2.5-coder-0.5b-instruct-q4_k_m.gguf"
+        ),
+        OfflineModel(
+            id = "yi-coder-1.5b",
+            name = "Yi Coder 1.5B Chat",
+            maker = "01.AI",
+            description = "A small coder from 01.AI with a long memory: reads and writes longer files.",
+            supports = listOf("Code", "52 programming languages", "Long files"),
+            parameters = "1.5B",
+            contextTokens = "128K",
+            quantization = "Q4_K_M",
+            sizeBytes = 964_000_000L,
+            license = "Apache 2.0",
+            url = "https://huggingface.co/bartowski/Yi-Coder-1.5B-Chat-GGUF/resolve/main/Yi-Coder-1.5B-Chat-Q4_K_M.gguf"
+        ),
+        OfflineModel(
+            id = "qwen2.5-coder-3b",
+            name = "Qwen2.5 Coder 3B Instruct",
+            maker = "Alibaba Qwen",
+            description = "A stronger coder for the Linux environment: bigger scripts, fewer mistakes. Needs 6 GB of RAM or more.",
+            supports = listOf("Code", "92 programming languages", "Shell", "Chat"),
+            parameters = "3.1B",
+            contextTokens = "32K",
+            quantization = "Q4_K_M",
+            sizeBytes = 2_104_932_800L,
+            license = "Qwen Research",
+            url = "https://huggingface.co/Qwen/Qwen2.5-Coder-3B-Instruct-GGUF/resolve/main/qwen2.5-coder-3b-instruct-q4_k_m.gguf"
+        ),
+        OfflineModel(
+            id = "qwen2.5-coder-7b",
+            name = "Qwen2.5 Coder 7B Instruct",
+            maker = "Alibaba Qwen",
+            description = "The best coder here, for flagship phones: whole programs and careful fixes, but slower. Needs 12 GB of RAM or more.",
+            supports = listOf("Code", "92 programming languages", "Shell", "Chat"),
+            parameters = "7.6B",
+            contextTokens = "128K",
+            quantization = "Q4_K_M",
+            sizeBytes = 4_683_073_920L,
+            license = "Apache 2.0",
+            url = "https://huggingface.co/bartowski/Qwen2.5-Coder-7B-Instruct-GGUF/resolve/main/Qwen2.5-Coder-7B-Instruct-Q4_K_M.gguf"
+        ),
+        OfflineModel(
             id = "llama3.1-8b",
             name = "Llama 3.1 8B Instruct",
             maker = "Meta",

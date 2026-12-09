@@ -352,7 +352,9 @@ private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, o
                             v.onScreenUpdated()
                         }
                     },
-                    modifier = Modifier.weight(1f).fillMaxWidth()
+                    // Termux keeps the text off the screen edges; a little more here so no
+                    // letter touches a rounded corner.
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp)
                 )
                 ExtraKeys(
                     ctrl = ctrl,
@@ -385,7 +387,7 @@ private fun SessionRow(title: String, subtitle: String, selected: Boolean, onCli
             .combinedClickable(onClick = onClick, onLongClick = onLongClick)
             .padding(horizontal = 16.dp, vertical = 10.dp)
     ) {
-        Text(title, color = KeyText, fontFamily = FontFamily.Monospace, fontSize = 15.sp, maxLines = 1)
+        Text(title, color = KeyText, fontFamily = FontFamily.SansSerif, fontSize = 15.sp, maxLines = 1)
         Text(subtitle, color = KeyText.copy(alpha = 0.5f), fontSize = 11.sp, maxLines = 1)
     }
 }
@@ -393,7 +395,7 @@ private fun SessionRow(title: String, subtitle: String, selected: Boolean, onCli
 @Composable
 private fun DrawerButton(text: String, modifier: Modifier, onClick: () -> Unit) {
     Box(modifier.height(48.dp).clickable(onClick = onClick), contentAlignment = Alignment.Center) {
-        Text(text, color = KeyText, fontSize = 14.sp, fontWeight = FontWeight.Medium)
+        Text(text, color = KeyText, fontFamily = FontFamily.SansSerif, fontSize = 14.sp, fontWeight = FontWeight.Medium)
     }
 }
 
@@ -460,9 +462,10 @@ private fun ExtraKeys(
                         Text(
                             key.label,
                             color = if (active) KeyActive else KeyText,
+                            // Termux's keys are plain Material buttons: the system font, medium weight.
                             fontSize = 14.sp,
-                            fontFamily = FontFamily.Monospace,
-                            fontWeight = FontWeight.Bold,
+                            fontFamily = FontFamily.SansSerif,
+                            fontWeight = FontWeight.Medium,
                             maxLines = 1
                         )
                     }

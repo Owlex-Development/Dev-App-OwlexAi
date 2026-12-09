@@ -60,6 +60,11 @@ object TerminalSessions {
         AppLog.i(TAG, "Session closed")
     }
 
+    /** Ends every session running in [distroId], before its files are removed. */
+    fun closeAll(distroId: String) {
+        sessions.filter { it.distro.id == distroId }.forEach(::close)
+    }
+
     /** Forwards every callback to the screen's current [client], if any. */
     private class ProxyClient : TerminalSessionClient {
         private val c get() = client

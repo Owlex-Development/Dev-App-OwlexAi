@@ -193,7 +193,7 @@ object OwlexRadius {
 object OwlexType {
     // Comic Neue: the free (OFL) remake of Comic Sans MS, which itself may not be shipped
     // in an app. Medium falls back to Regular and SemiBold to Bold.
-    private val Family = FontFamily(
+    val Family = FontFamily(
         Font(R.font.comic_neue_regular, FontWeight.Normal),
         Font(R.font.comic_neue_bold, FontWeight.Bold)
     )

@@ -1,6 +1,27 @@
 package com.owlex.ai.ui.screens
 
 import com.owlex.ai.ui.theme.Iconsax
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.unit.sp
+import com.owlex.ai.ui.markdown.CodeColors
+import com.owlex.ai.ui.markdown.CodeHighlighter
+import com.owlex.ai.ui.theme.LocalOwlexPalette
 import com.owlex.ai.ui.markdown.MarkdownView
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.runtime.remember
@@ -131,7 +152,8 @@ fun ConversationPage(
 @Composable
 private fun Conversation(messages: List<ChatMessage>, onRegenerate: () -> Unit) {
     val listState = rememberLazyListState()
-    val lastLength = messages.lastOrNull()?.text?.length ?: 0
+    val last = messages.lastOrNull()
+    val lastLength = (last?.text?.length ?: 0) + (last?.output?.length ?: 0)
     var following by remember { mutableStateOf(true) }
     // Follow the reply as it grows, unless the user scrolled up to read.
     LaunchedEffect(listState.isScrollInProgress) {
@@ -150,65 +172,216 @@ private fun Conversation(messages: List<ChatMessage>, onRegenerate: () -> Unit) 
         verticalArrangement = Arrangement.spacedBy(OwlexSpace.md)
     ) {
         itemsIndexed(messages, key = { _, it -> it.id }) { index, message ->
+            // The reply's actions sit under the last part of an answer, after its commands.
+            val endOfAnswer = index == messages.lastIndex || messages[index + 1].fromUser
             when {
-                message.fromUser -> UserBubble(message.text)
-                message.streaming && message.text.isEmpty() -> Thinking()
-                else -> AssistantMessage(message, isLast = index == messages.lastIndex, onRegenerate = onRegenerate)
+                message.fromUser -> UserMessage(message.text)
+                message.tool -> CommandRun(message)
+                else -> AssistantMessage(
+                    message,
+                    showActions = endOfAnswer,
+                    canRegenerate = index == messages.lastIndex,
+                    fullText = { answerText(messages, index) },
+                    onRegenerate = onRegenerate
+                )
             }
         }
     }
 }
 
-/** The user's message: grey bubble on the right. */
+/** The text of the whole answer that ends at [end]: its replies, without the commands. */
+private fun answerText(messages: List<ChatMessage>, end: Int): String {
+    var start = end
+    while (start > 0 && !messages[start - 1].fromUser) start--
+    return (start..end).map { messages[it] }
+        .filter { !it.tool && !it.fromUser }
+        .joinToString("\n\n") { shownText(it.text) }
+        .trim()
+}
+
+/** A reply as shown: the ```run block it ends with is drawn as a command row instead. */
+private fun shownText(text: String): String {
+    val at = text.indexOf("```run")
+    return if (at < 0) text else text.substring(0, at).trimEnd()
+}
+
+/** The user's message: a full-width box with a thin border. */
 @Composable
-private fun UserBubble(text: String) {
-    Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-        SelectionContainer {
-            Text(
-                text,
-                Modifier
-                    .widthIn(max = 300.dp)
-                    .clip(RoundedCornerShape(22.dp))
-                    .background(OwlexColors.Fill)
-                    .padding(horizontal = OwlexSpace.md, vertical = 10.dp),
-                style = OwlexType.Body,
-                color = OwlexColors.TextPrimary
-            )
-        }
+private fun UserMessage(text: String) {
+    val shape = RoundedCornerShape(14.dp)
+    SelectionContainer {
+        Text(
+            text,
+            Modifier
+                .fillMaxWidth()
+                .clip(shape)
+                .background(OwlexColors.Surface)
+                .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+                .padding(horizontal = OwlexSpace.md, vertical = 12.dp),
+            style = OwlexType.Body,
+            color = OwlexColors.TextPrimary
+        )
     }
 }
 
 /**
- * Owly's answer: Markdown on the page, no bubble. Once written, a row below it copies it,
- * writes it again (last reply only) and shows the model and its speed. Notes from the app
- * are plain grey text.
+ * Owly's answer: Markdown on the page, no bubble. Under the end of an answer, its model
+ * and speed, then copy and write again (last answer only). Notes from the app are grey.
  */
 @Composable
-private fun AssistantMessage(message: ChatMessage, isLast: Boolean, onRegenerate: () -> Unit) {
+private fun AssistantMessage(
+    message: ChatMessage,
+    showActions: Boolean,
+    canRegenerate: Boolean,
+    fullText: () -> String,
+    onRegenerate: () -> Unit
+) {
     if (message.note) {
         Text(message.text, Modifier.fillMaxWidth(), style = OwlexType.Body, color = OwlexColors.TextTertiary)
         return
     }
     val context = LocalContext.current
+    val shown = shownText(message.text)
     Column(Modifier.fillMaxWidth()) {
-        SelectionContainer { MarkdownView(message.text) }
-        if (!message.streaming) {
+        if (shown.isNotBlank()) SelectionContainer { MarkdownView(shown) }
+        if (message.streaming && (shown.isBlank() || message.text.contains("```run"))) {
+            if (shown.isNotBlank()) Spacer(Modifier.height(OwlexSpace.xs))
+            Working()
+        }
+        if (!message.streaming && showActions) {
             Spacer(Modifier.height(OwlexSpace.xs))
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    message.stats.orEmpty(), Modifier.weight(1f),
+                    style = OwlexType.Hint, color = OwlexColors.TextHint, maxLines = 2
+                )
                 ReplyAction(Iconsax.Copy, "Copy") {
                     context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("Owly", message.text))
+                        .setPrimaryClip(ClipData.newPlainText("Owly", fullText()))
                     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                 }
-                if (isLast) ReplyAction(Iconsax.Refresh, "Write again", onRegenerate)
-                message.stats?.let {
-                    Spacer(Modifier.width(OwlexSpace.xs))
-                    Text(it, Modifier.weight(1f), style = OwlexType.Hint, color = OwlexColors.TextHint, maxLines = 2)
-                }
+                if (canRegenerate) ReplyAction(Iconsax.Refresh, "Write again", onRegenerate)
             }
         }
     }
 }
+
+/**
+ * A command Owly ran: one line, "Ran `command` ›", that opens into a terminal box with
+ * the command after a prompt and what it printed. Open while it runs.
+ */
+@Composable
+private fun CommandRun(message: ChatMessage) {
+    val command = message.command ?: return
+    val running = message.streaming
+    val failed = !running && message.exitCode != null && message.exitCode != 0
+    var open by rememberSaveable(message.id) { mutableStateOf(false) }
+    val expanded = open || running
+    val rotation by animateFloatAsState(if (expanded) 90f else 0f, label = "chevron")
+    val firstLine = command.lineSequence().first().let { if (command.contains('\n')) "$it …" else it }
+
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !running) { open = !open }
+                    .padding(vertical = 4.dp, horizontal = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(
+                    when { running -> "Running"; message.exitCode == null -> "Stopped"; else -> "Ran" },
+                    style = OwlexType.Body,
+                    color = OwlexColors.TextSecondary
+                )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    firstLine,
+                    Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(OwlexColors.Fill)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = MonoStyle.copy(fontSize = 13.sp),
+                    color = if (failed) OwlexColors.Error else OwlexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Iconsax.ChevronDown, if (expanded) "Hide" else "Show",
+                    Modifier.size(16.dp).rotate(rotation - 90f),
+                    tint = OwlexColors.TextTertiary
+                )
+            }
+            AnimatedVisibility(expanded) {
+                Terminal(message, command, running)
+            }
+        }
+    }
+}
+
+/** The command after a "~/ $" prompt, highlighted, then its output in grey. */
+@Composable
+private fun Terminal(message: ChatMessage, command: String, running: Boolean) {
+    val colors = if (LocalOwlexPalette.current.isDark) CodeColors.Dark else CodeColors.Light
+    val highlighted = remember(command, colors) { CodeHighlighter.highlight(command, "bash", colors) }
+    val prompt = OwlexColors.TextTertiary
+    val shape = RoundedCornerShape(12.dp)
+    Column(
+        Modifier
+            .padding(top = OwlexSpace.xs)
+            .fillMaxWidth()
+            .clip(shape)
+            .background(OwlexColors.Fill)
+            .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+    ) {
+        SelectionContainer {
+            Text(
+                buildAnnotatedString {
+                    withStyle(SpanStyle(color = prompt)) { append("~/ $ ") }
+                    append(highlighted)
+                },
+                Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = 10.dp),
+                style = MonoStyle,
+                color = OwlexColors.TextPrimary
+            )
+        }
+        Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
+        if (running) {
+            Row(Modifier.padding(horizontal = OwlexSpace.md, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = OwlexColors.TextTertiary)
+                Spacer(Modifier.width(OwlexSpace.xs))
+                Text("Running in ${message.distro ?: "Linux"}…", style = MonoStyle, color = OwlexColors.TextTertiary)
+            }
+        } else {
+            SelectionContainer {
+                Text(
+                    message.output ?: "(stopped)",
+                    Modifier
+                        .fillMaxWidth()
+                        .heightIn(max = 360.dp)
+                        .verticalScroll(rememberScrollState())
+                        .padding(horizontal = OwlexSpace.md, vertical = 10.dp),
+                    style = MonoStyle,
+                    color = OwlexColors.TextSecondary
+                )
+            }
+            val code = message.exitCode
+            Text(
+                listOfNotNull(
+                    message.distro,
+                    when (code) { null -> "stopped"; -1 -> "did not finish"; else -> "exit code $code" }
+                ).joinToString(" · "),
+                Modifier.padding(start = OwlexSpace.md, end = OwlexSpace.md, bottom = OwlexSpace.xs),
+                style = OwlexType.Hint,
+                color = if (code != null && code != 0) OwlexColors.Error else OwlexColors.TextHint
+            )
+        }
+    }
+}
+
+private val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
 
 @Composable
 private fun ReplyAction(icon: ImageVector, description: String, onClick: () -> Unit) {
@@ -220,26 +393,21 @@ private fun ReplyAction(icon: ImageVector, description: String, onClick: () -> U
     }
 }
 
-/** Pulsing dots while the model loads or thinks, with what it is doing. */
+/** "Working" with dots that come and go, or which model is loading. */
 @Composable
-private fun Thinking() {
+private fun Working() {
     val status by LlmEngine.status.collectAsState()
-    val transition = rememberInfiniteTransition(label = "typing")
-    Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = OwlexSpace.xs)) {
-        repeat(3) { i ->
-            val alpha by transition.animateFloat(
-                initialValue = 0.25f,
-                targetValue = 1f,
-                animationSpec = infiniteRepeatable(tween(500, delayMillis = i * 160), RepeatMode.Reverse),
-                label = "dot$i"
-            )
-            Box(Modifier.size(8.dp).alpha(alpha).clip(CircleShape).background(OwlexColors.TextTertiary))
-            Spacer(Modifier.width(6.dp))
-        }
-        val loading = status as? LlmEngine.Status.Loading
-        if (loading != null) {
-            Spacer(Modifier.width(OwlexSpace.xxs))
-            Text("Loading ${loading.model.name}…", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
-        }
-    }
+    val loading = status as? LlmEngine.Status.Loading
+    val transition = rememberInfiniteTransition(label = "working")
+    val dots by transition.animateFloat(
+        initialValue = 0f, targetValue = 4f,
+        animationSpec = infiniteRepeatable(tween(1400)), label = "dots"
+    )
+    val label = if (loading != null) "Loading ${loading.model.name}" else "Working"
+    Text(
+        label + ".".repeat(dots.toInt().coerceAtMost(3)),
+        Modifier.padding(vertical = OwlexSpace.xxs),
+        style = OwlexType.Body,
+        color = OwlexColors.TextTertiary
+    )
 }

@@ -1,5 +1,6 @@
 package com.owlex.ai.ui.components
 
+import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -469,11 +470,11 @@ fun Composer(
 ) {
     val canSend = value.isNotBlank()
     var modelMenu by remember { mutableStateOf(false) }
-    val shape = RoundedCornerShape(OwlexSize.ComposerRadius)
+    val shape = RoundedCornerShape(18.dp)
     Column(
         modifier
             .fillMaxWidth()
-            .softShadow(shape, 8.dp)
+            .softShadow(shape, 4.dp)
             .clip(shape)
             .background(OwlexColors.Surface)
             .border(OwlexSize.Hairline, OwlexColors.Border, shape)
@@ -493,26 +494,26 @@ fun Composer(
             )
         }
         Spacer(Modifier.height(OwlexSpace.sm))
+        // Attach and the model on the left; dictate and send on the right.
         Row(verticalAlignment = Alignment.CenterVertically) {
             ComposerIcon(Iconsax.Add, "Attach", onAttach)
-            Spacer(Modifier.weight(1f))
             Box {
                 Row(
                     Modifier
                         .clip(OwlexRadius.PillShape)
                         .clickable { modelMenu = true }
-                        .padding(horizontal = OwlexSpace.sm, vertical = 6.dp),
+                        .padding(horizontal = OwlexSpace.xs, vertical = 6.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Text(model, style = OwlexType.CardTitle, color = OwlexColors.TextSecondary)
+                    Text(model, style = OwlexType.Hint.copy(fontSize = 14.sp), color = OwlexColors.TextSecondary, maxLines = 1)
                     Spacer(Modifier.width(OwlexSpace.xxs))
-                    Icon(Iconsax.ChevronDown, null, Modifier.size(16.dp), tint = OwlexColors.TextSecondary)
+                    Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(180f), tint = OwlexColors.TextSecondary)
                 }
                 DropdownMenu(
                     expanded = modelMenu,
                     onDismissRequest = { modelMenu = false },
                     containerColor = OwlexColors.Surface,
-                    shape = RoundedCornerShape(18.dp)
+                    shape = RoundedCornerShape(14.dp)
                 ) {
                     models.forEach { option ->
                         DropdownMenuItem(
@@ -528,21 +529,33 @@ fun Composer(
                     }
                 }
             }
+            Spacer(Modifier.weight(1f))
             ComposerIcon(Iconsax.Microphone, "Dictate", onMic)
             Spacer(Modifier.width(OwlexSpace.xxs))
+            // Grey until there is something to send, dark when there is, red while Owly works.
             Box(
                 Modifier
                     .size(OwlexSize.ComposerAction)
                     .clip(CircleShape)
-                    .background(OwlexColors.Primary)
+                    .background(
+                        when {
+                            busy -> OwlexColors.Error
+                            canSend -> OwlexColors.Primary
+                            else -> OwlexColors.FillSelected
+                        }
+                    )
                     .clickable { if (busy) onStop() else if (canSend) onSend() else onVoice() },
                 contentAlignment = Alignment.Center
             ) {
                 Icon(
-                    when { busy -> Iconsax.StopBold; canSend -> Iconsax.ArrowUp; else -> Iconsax.Sound },
-                    when { busy -> "Stop"; canSend -> "Send"; else -> "Voice mode" },
+                    if (busy) Iconsax.StopBold else Iconsax.ArrowRight,
+                    if (busy) "Stop" else "Send",
                     Modifier.size(18.dp),
-                    tint = OwlexColors.OnPrimary
+                    tint = when {
+                        busy -> Color.White
+                        canSend -> OwlexColors.OnPrimary
+                        else -> OwlexColors.TextTertiary
+                    }
                 )
             }
         }
