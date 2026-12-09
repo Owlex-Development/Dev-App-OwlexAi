@@ -34,14 +34,13 @@ object TerminalSessions {
 
     /** Starts a new session in [env] and makes it current. */
     fun create(env: LinuxEnv.Env): Entry {
-        val distro = env.distro
         val args = LinuxEnv.prootArgs(env, listOf(LinuxEnv.shellOf(env), "-l"))
-        val env = LinuxEnv.hostEnv().map { (k, v) -> "$k=$v" } + "TERM=xterm-256color"
+        val vars = LinuxEnv.hostEnv().map { (k, v) -> "$k=$v" } + "TERM=xterm-256color"
         // argv[0] is the program's name; the program itself is args[0].
         val session = TerminalSession(
             args.first(), env.rootfs.path,
             (listOf("proot") + args.drop(1)).toTypedArray(),
-            env.toTypedArray(), TRANSCRIPT_ROWS, forwarder
+            vars.toTypedArray(), TRANSCRIPT_ROWS, forwarder
         )
         val entry = Entry(session, env)
         sessions += entry
