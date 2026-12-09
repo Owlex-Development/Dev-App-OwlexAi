@@ -585,6 +585,15 @@ private fun Terminal(message: ChatMessage, command: String, running: Boolean) {
         }
         Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
         if (running) {
+            // What it printed so far: the last lines, as they come.
+            message.output?.takeIf { it.isNotBlank() }?.let { partial ->
+                Text(
+                    partial.lines().takeLast(14).joinToString("\n"),
+                    Modifier.fillMaxWidth().padding(start = OwlexSpace.md, end = OwlexSpace.md, top = 10.dp),
+                    style = MonoStyle,
+                    color = OwlexColors.TextSecondary
+                )
+            }
             Row(Modifier.padding(horizontal = OwlexSpace.md, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                 CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = OwlexColors.TextTertiary)
                 Spacer(Modifier.width(OwlexSpace.xs))

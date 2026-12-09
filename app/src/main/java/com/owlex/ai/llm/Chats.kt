@@ -131,14 +131,19 @@ class ChatController(
                         toolId, fromUser = false, tool = true, streaming = true,
                         text = "", command = script, distro = linux!!.distro.name, cwd = LinuxEnv.modelCwd(linux.key)
                     )
-                    val result = runCatching { LinuxEnv.run(linux, script) }
+                    val result = runCatching {
+                        LinuxEnv.run(linux, script) { partial ->
+                            // Live output in the command's box while it runs.
+                            scope.launch { update(toolId) { if (it.streaming) it.copy(output = partial.takeLast(4000)) else it } }
+                        }
+                    }
                     result.fold(
                         onSuccess = { r ->
                             val status = if (r.timedOut) "stopped after the time limit" else "exit code ${r.exitCode}"
                             val output = r.output.ifBlank { "(no output)" }.trimEnd()
                             update(toolId) {
                                 it.copy(
-                                    text = "$status\n$output", streaming = false,
+                                    text = "$status\n${forModel(output)}", streaming = false,
                                     exitCode = if (r.timedOut) -1 else r.exitCode, output = output
                                 )
                             }
@@ -195,6 +200,18 @@ class ChatController(
     }
 }
 
+/**
+ * What the model reads of a command's output: the start and the end. Long install logs
+ * would otherwise fill its memory and make every next step slow.
+ */
+internal fun forModel(output: String, maxChars: Int = 2500): String {
+    if (output.length <= maxChars) return output
+    val lines = output.lines()
+    val head = lines.take(12).joinToString("\n").take(700)
+    val tail = lines.takeLast(40).joinToString("\n").takeLast(maxChars - head.length - 60)
+    return "$head\n… (${lines.size} lines in all; middle left out)\n$tail"
+}
+
 /** Tells the model about the project's Linux. */
 internal fun linuxPrompt(env: LinuxEnv.Env): String {
     val d = env.distro
@@ -206,7 +223,7 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
         "Use it freely whenever it helps: install packages, write and run code, check facts, work with files. " +
         "Do not invent outputs. It is one shell, like a terminal: cd, variables and background programs " +
         "carry over to the next command; it starts in /root. Commands are not interactive (use -y flags). " +
-        "A command that runs for more than 60 seconds is stopped, so start servers and other long programs " +
+        "A command that prints nothing for 60 seconds is stopped (installs may take longer while they print), so start servers and other long programs " +
         "in the background with their output in a file, e.g. `nohup python3 app.py > app.log 2>&1 &`, " +
         "then check them with curl before saying they work (the app also tells you if the program exited). Never use interactive programs (nano, vi, " +
         "less, top, tail -f, python without a script): they hang. Install Python packages with the " +

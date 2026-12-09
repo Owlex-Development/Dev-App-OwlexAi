@@ -406,7 +406,19 @@ object LinuxEnv {
         }
 
         /** Waits until [marker] shows up or the shell ends; returns the text before it and the line after it. */
-        fun await(marker: String, deadline: Long): Pair<String, String?> = synchronized(lock) {
+        /**
+         * Waits until [marker] shows up, or nothing new was printed for [idleMs], or
+         * [deadline] passed, or the shell ended. Returns the text before the marker and the
+         * line after it (null when it did not show up). [onProgress] sees the text so far.
+         */
+        fun await(
+            marker: String,
+            deadline: Long,
+            idleMs: Long = Long.MAX_VALUE,
+            onProgress: ((String) -> Unit)? = null
+        ): Pair<String, String?> = synchronized(lock) {
+            var seen = buffer.length
+            var lastActivity = System.currentTimeMillis()
             while (true) {
                 val at = buffer.indexOf(marker)
                 if (at >= 0) {
@@ -416,13 +428,18 @@ object LinuxEnv {
                     buffer.delete(0, (end + 1).coerceAtMost(buffer.length))
                     return before to tail
                 }
-                val left = deadline - System.currentTimeMillis()
-                if (left <= 0 || !alive) {
+                val now = System.currentTimeMillis()
+                if (buffer.length != seen) {
+                    seen = buffer.length
+                    lastActivity = now
+                    onProgress?.invoke(buffer.substring((buffer.length - 8000).coerceAtLeast(0)))
+                }
+                if (now >= deadline || now - lastActivity >= idleMs || !alive) {
                     val before = buffer.toString()
                     buffer.setLength(0)
                     return before to null
                 }
-                lock.wait(left.coerceAtMost(500))
+                lock.wait(500)
             }
             @Suppress("UNREACHABLE_CODE") error("unreachable")
         }
@@ -441,6 +458,8 @@ object LinuxEnv {
             .also { it.environment().putAll(hostEnv()) }
             .start()
         val shell = ModelShell(env.key, process)
+        // No questions from installers; then the shell's own pid, to stop what it runs.
+        shell.send("export DEBIAN_FRONTEND=noninteractive PIP_ROOT_USER_ACTION=ignore PIP_DISABLE_PIP_VERSION_CHECK=1\n")
         shell.send("printf '\\n%s %s\\n' __OWLEXAI_PID \$\$\n")
         val (_, pid) = shell.await("__OWLEXAI_PID", System.currentTimeMillis() + 15_000)
         shell.pid = pid?.trim()?.toIntOrNull() ?: -1
@@ -458,9 +477,17 @@ object LinuxEnv {
 
     /**
      * Runs [command] in the model's shell of the selected distro and returns what it printed
-     * (stdout and stderr, cut to [maxChars]). After [timeoutSeconds] the shell is restarted.
+     * (stdout and stderr, cut to [maxChars]); [onOutput] sees it as it comes. A command that
+     * prints nothing for [idleSeconds], or runs past [maxSeconds], is stopped.
      */
-    suspend fun run(env: Env, command: String, timeoutSeconds: Long = 60, maxChars: Int = 6000): CommandResult =
+    suspend fun run(
+        env: Env,
+        command: String,
+        idleSeconds: Long = 60,
+        maxSeconds: Long = 900,
+        maxChars: Int = 12_000,
+        onOutput: ((String) -> Unit)? = null
+    ): CommandResult =
         withContext(Dispatchers.IO) {
             if (!env.rootfs.isDirectory) error("This project's Linux is missing.")
             AppLog.i(TAG, "Model runs in ${env.key}: ${command.take(200)}")
@@ -484,7 +511,14 @@ object LinuxEnv {
                         "printf '\\n%s %s %s\\n' '$marker' \"\$__owlexai_status\" \"\$PWD\"\n"
                 )
                 val before = if (shell.pid > 0) childrenOf(shell.pid) else emptySet()
-                var (raw, tail) = shell.await(marker, System.currentTimeMillis() + timeoutSeconds * 1000)
+                // Stopped when it prints nothing for [idleSeconds] (a server, a prompt), or after
+                // [maxSeconds] in all: a long install that keeps printing may finish.
+                val startedAt = System.currentTimeMillis()
+                var (raw, tail) = shell.await(
+                    marker, startedAt + maxSeconds * 1000, idleSeconds * 1000,
+                    onOutput?.let { out -> { text: String -> out(clean(text).lines().filterNot { it.startsWith("proot ") }.joinToString("\n")) } }
+                )
+                val ranFor = (System.currentTimeMillis() - startedAt) / 1000
                 val timedOut = tail == null && shell.alive
                 if (timedOut && shell.pid > 0) {
                     // Stop only what this command started; the shell keeps its folder, its
@@ -508,10 +542,11 @@ object LinuxEnv {
                     script.delete()
                 }
                 var text = raw.removeSuffix("\n")
-                if (timedOut && tail != null) text += "\n[Stopped: still running after $timeoutSeconds s. The shell, its folder " +
+                val why = if (ranFor >= maxSeconds) "still running after ${maxSeconds / 60} min" else "nothing printed for $idleSeconds s"
+                if (timedOut && tail != null) text += "\n[Stopped: $why. The shell, its folder " +
                     "and background programs are kept. Start servers and other long programs in the background: " +
                     "nohup CMD > out.log 2>&1 & — and never use tail -f, editors or other interactive programs.]"
-                else if (timedOut) text += "\n[Stopped: still running after $timeoutSeconds s; the shell was restarted in /root.]"
+                else if (timedOut) text += "\n[Stopped: $why; the shell was restarted in /root.]"
                 else if (tail == null) text += "\n[The shell exited; the next command starts a new one in /root.]"
                 if (tail != null && !timedOut && BACKGROUND.containsMatchIn(command) && shell.pid > 0) {
                     text += "\n" + backgroundReport(env, shell, before, command)
