@@ -1,0 +1,182 @@
+package com.owlex.ai.ui.screens
+
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.rememberDrawerState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.width
+import com.owlex.ai.linux.LinuxEnv
+import com.owlex.ai.llm.Chats
+import com.owlex.ai.projects.Projects
+import com.owlex.ai.ui.components.MenuEntry
+import com.owlex.ai.ui.components.PrimaryButton
+import com.owlex.ai.ui.theme.Iconsax
+import com.owlex.ai.ui.theme.OwlexColors
+import com.owlex.ai.update.UpdateManager
+import kotlinx.coroutines.launch
+
+/**
+ * The page the app opens on: one chat, with the drawer at its side. [target] is "c:<id>"
+ * for a chat or "p:<id>" for a project's chat.
+ */
+@Composable
+fun HomeScreen(
+    target: String,
+    onTarget: (String) -> Unit,
+    onOpen: (Place) -> Unit,
+    onOpenTerminal: (LinuxEnv.Env) -> Unit,
+    updateState: UpdateManager.State,
+    onInstallUpdate: () -> Unit
+) {
+    val drawer = rememberDrawerState(DrawerValue.Closed)
+    val scope = rememberCoroutineScope()
+    fun closeThen(action: () -> Unit) {
+        scope.launch { drawer.close() }
+        action()
+    }
+    fun newChat() = onTarget("c:" + Chats.newId())
+
+    if (drawer.isOpen) BackHandler { scope.launch { drawer.close() } }
+
+    ModalNavigationDrawer(
+        drawerState = drawer,
+        scrimColor = OwlexColors.Scrim,
+        drawerContent = {
+            DrawerContent(
+                current = target,
+                updateState = updateState,
+                onInstallUpdate = { closeThen(onInstallUpdate) },
+                onOpenChat = { id -> closeThen { onTarget("c:$id") } },
+                onOpenProject = { id -> closeThen { onTarget("p:$id") } },
+                onOpen = { place -> closeThen { onOpen(place) } },
+                onNewChat = { closeThen(::newChat) }
+            )
+        }
+    ) {
+        key(target) {
+            val openDrawer = { scope.launch { drawer.open() }; Unit }
+            val plusMenu = listOf(
+                MenuEntry(Iconsax.MessageText, "New chat", onClick = ::newChat),
+                MenuEntry(Iconsax.Folder, "Projects") { onOpen(Place.Projects) },
+                MenuEntry(Iconsax.Terminal, "Terminal") { onOpen(Place.Terminal) }
+            )
+            if (target.startsWith("p:")) {
+                ProjectChat(target.substring(2), openDrawer, plusMenu, onOpenTerminal, onGone = ::newChat, onOpen = onOpen)
+            } else {
+                PlainChat(target.substring(2), openDrawer, plusMenu, onGone = ::newChat, onOpen = onOpen)
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlainChat(id: String, openDrawer: () -> Unit, plusMenu: List<MenuEntry>, onGone: () -> Unit, onOpen: (Place) -> Unit) {
+    val list by Chats.list.collectAsState()
+    val saved = list.firstOrNull { it.id == id }
+    val chat = remember(id) { Chats.controller(id) }
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    ChatScreen(
+        chat = chat,
+        title = saved?.title ?: "New chat",
+        subtitle = selectedModel()?.name,
+        emptyTitle = greeting(),
+        placeholder = "Chat with Owly",
+        menu = if (saved == null) emptyList() else listOf(
+            MenuEntry(Iconsax.Document, "Rename") { renaming = true },
+            MenuEntry(Iconsax.Trash, "Delete chat", danger = true) { deleting = true }
+        ),
+        plusMenu = plusMenu,
+        onOpenDrawer = openDrawer,
+        onOpenSettings = { onOpen(Place.Settings) }
+    )
+    if (renaming && saved != null) {
+        RenameDialog(saved.title, { renaming = false }) { Chats.rename(id, it); renaming = false }
+    }
+    if (deleting) {
+        DeleteDialog("Delete this chat?", "Its messages are deleted for good.", { deleting = false }) {
+            deleting = false
+            Chats.delete(id)
+            onGone()
+        }
+    }
+}
+
+@Composable
+private fun ProjectChat(
+    id: String,
+    openDrawer: () -> Unit,
+    plusMenu: List<MenuEntry>,
+    onOpenTerminal: (LinuxEnv.Env) -> Unit,
+    onGone: () -> Unit,
+    onOpen: (Place) -> Unit
+) {
+    val projects by Projects.list.collectAsState()
+    val states by Projects.states.collectAsState()
+    val project = projects.firstOrNull { it.id == id }
+    var renaming by remember { mutableStateOf(false) }
+    var deleting by remember { mutableStateOf(false) }
+    if (project == null) {
+        ChatScreen(
+            chat = null, title = "Project", subtitle = null, emptyTitle = "", placeholder = "",
+            menu = emptyList(), plusMenu = plusMenu, onOpenDrawer = openDrawer, onOpenSettings = { onOpen(Place.Settings) },
+            blocker = { ProjectBlocker("This project was deleted", "Open another chat from the menu.", working = false) }
+        )
+        return
+    }
+    val chat = remember(project.id, project.name) { Projects.chatOf(project) }
+    val state = states[project.id]
+    val env = Projects.envOf(project)
+    ChatScreen(
+        chat = chat,
+        title = project.name,
+        subtitle = listOfNotNull("Project", project.distro?.name).joinToString(" · "),
+        emptyTitle = "What should we build\nin ${project.name}?",
+        placeholder = "Ask about ${project.name}",
+        menu = listOfNotNull(
+            env?.let { e -> MenuEntry(Iconsax.Terminal, "Terminal") { onOpenTerminal(e) } },
+            MenuEntry(Iconsax.Document, "Rename") { renaming = true },
+            MenuEntry(Iconsax.Trash, "Delete project", danger = true) { deleting = true }
+        ),
+        plusMenu = plusMenu,
+        onOpenDrawer = openDrawer,
+        onOpenSettings = { onOpen(Place.Settings) },
+        blocker = when (state) {
+            is Projects.State.Creating -> {
+                { ProjectBlocker("Setting up ${project.distro?.name ?: "Linux"} for ${project.name}", "${state.files} files copied", working = true) }
+            }
+            is Projects.State.Failed -> {
+                {
+                    ProjectBlocker("This project's Linux could not be set up", state.reason, working = false) {
+                        PrimaryButton("Delete project", { deleting = true }, Modifier.width(220.dp))
+                    }
+                }
+            }
+            else -> null
+        }
+    )
+    if (renaming) {
+        RenameDialog(project.name, { renaming = false }) { Projects.rename(project, it); renaming = false }
+    }
+    if (deleting) {
+        DeleteDialog(
+            "Delete ${project.name}?",
+            "Deletes its chat, its Linux and every file and program in it. This cannot be undone.",
+            { deleting = false }
+        ) {
+            deleting = false
+            Projects.delete(project)
+            onGone()
+        }
+    }
+}

@@ -36,13 +36,13 @@ android {
         val logToken = System.getenv("OWLEX_LOG_TOKEN").orEmpty()
         buildConfigField("String", "LOG_TOKEN", "\"$logToken\"")
 
-        // On-device models run through llama.cpp (src/main/cpp). Phones only: arm64.
+        // The terminal's native helper (src/main/cpp). Phones only: arm64.
         ndk {
             abiFilters += listOf("arm64-v8a")
         }
         externalNativeBuild {
             cmake {
-                arguments += listOf("-DCMAKE_BUILD_TYPE=Release", "-DANDROID_STL=c++_shared")
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release")
             }
         }
     }
@@ -58,8 +58,8 @@ android {
 
     packaging {
         jniLibs {
-            // llama.cpp loads its CPU backends from the native library folder at run time,
-            // so the libraries must be extracted there rather than read from the APK.
+            // proot and its loader run from the native library folder, so the libraries
+            // must be extracted there rather than read from the APK.
             useLegacyPackaging = true
         }
     }

@@ -90,7 +90,7 @@ object Projects {
             linux = { envOf(project) },
             store = File(dirOf(project.id), "chat.json")
         ) {
-            "You are Owly, a helpful assistant in the OwlexAi app, running offline on the user's phone. " +
+            "You are Owly, a helpful assistant in the OwlexAi app. " +
                 "You are working on the user's project \"${project.name}\". Answer in the language the user " +
                 "writes in. Be clear and concise. Format answers with Markdown when it helps." +
                 (envOf(project)?.let { linuxPrompt(it) + " This Linux belongs to this project only." } ?: "")

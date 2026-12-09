@@ -29,6 +29,9 @@ fun OwlexTheme(dark: Boolean, content: @Composable () -> Unit) {
                 surface = palette.surface,
                 onSurface = palette.textPrimary,
                 surfaceContainer = palette.surface,
+                surfaceContainerLow = palette.background,
+                surfaceContainerHigh = palette.menu,
+                surfaceContainerHighest = palette.fill,
                 onSurfaceVariant = palette.textSecondary,
                 outline = palette.border,
                 error = OwlexColors.Error

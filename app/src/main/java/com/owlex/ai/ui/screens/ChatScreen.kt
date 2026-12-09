@@ -1,0 +1,378 @@
+package com.owlex.ai.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.Icon
+import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.Text
+import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import com.owlex.ai.Settings
+import com.owlex.ai.llm.ChatController
+import com.owlex.ai.llm.Chats
+import com.owlex.ai.llm.Gemini
+import com.owlex.ai.ui.components.Badge
+import com.owlex.ai.ui.components.GroupCard
+import com.owlex.ai.ui.components.IconStyle
+import com.owlex.ai.ui.components.ListRow
+import com.owlex.ai.ui.components.MenuEntry
+import com.owlex.ai.ui.components.MoreButton
+import com.owlex.ai.ui.components.OwlexMenu
+import com.owlex.ai.ui.components.PrimaryButton
+import com.owlex.ai.ui.components.RoundIconButton
+import com.owlex.ai.ui.components.RowDivider
+import com.owlex.ai.ui.components.TopBar
+import com.owlex.ai.ui.theme.Iconsax
+import com.owlex.ai.ui.theme.OwlexColors
+import com.owlex.ai.ui.theme.OwlexRadius
+import com.owlex.ai.ui.theme.OwlexSize
+import com.owlex.ai.ui.theme.OwlexSpace
+import com.owlex.ai.ui.theme.OwlexType
+import com.owlex.ai.ui.theme.softShadow
+import java.util.Calendar
+
+/** The model picked in the composer, or the first one the key can use. */
+@Composable
+fun selectedModel(): Gemini.Model? {
+    val models by Gemini.models.collectAsState()
+    return models.firstOrNull { it.id == Chats.modelId || "gemini:" + it.id == Chats.modelId } ?: models.firstOrNull()
+}
+
+/** "How can I help you this evening?" */
+fun greeting(): String {
+    val hour = Calendar.getInstance().get(Calendar.HOUR_OF_DAY)
+    val part = when (hour) {
+        in 5..11 -> "this morning"
+        in 12..17 -> "this afternoon"
+        else -> "this evening"
+    }
+    return "How can I help you\n$part?"
+}
+
+/**
+ * The one page of the app: a chat. The menu button opens the drawer (chats, projects and
+ * the apps), the title says which chat this is, and the composer sits at the bottom.
+ */
+@Composable
+fun ChatScreen(
+    chat: ChatController?,
+    title: String,
+    subtitle: String?,
+    emptyTitle: String,
+    placeholder: String,
+    menu: List<MenuEntry>,
+    plusMenu: List<MenuEntry>,
+    onOpenDrawer: () -> Unit,
+    onOpenSettings: () -> Unit,
+    /** Shown instead of the conversation, for a project whose Linux is not ready. */
+    blocker: (@Composable () -> Unit)? = null
+) {
+    val model = selectedModel()
+    var input by rememberSaveable { mutableStateOf("") }
+    var menuOpen by remember { mutableStateOf(false) }
+    var picking by remember { mutableStateOf(false) }
+
+    fun send() {
+        val text = input.trim()
+        if (chat == null || text.isEmpty() || chat.busy) return
+        input = ""
+        chat.send(text, model)
+    }
+
+    Column(
+        Modifier
+            .fillMaxSize()
+            .background(OwlexColors.Background)
+            .statusBarsPadding()
+            .navigationBarsPadding()
+            .imePadding()
+    ) {
+        TopBar(
+            title = title,
+            subtitle = subtitle,
+            leading = { RoundIconButton(Iconsax.Menu, "Open menu", onClick = onOpenDrawer) },
+            trailing = {
+                Box {
+                    if (menu.isNotEmpty()) MoreButton({ menuOpen = true })
+                    else Spacer(Modifier.size(OwlexSize.RoundButton))
+                    OwlexMenu(menuOpen, { menuOpen = false }, menu)
+                }
+            }
+        )
+        Box(Modifier.weight(1f).fillMaxWidth()) {
+            when {
+                blocker != null -> blocker()
+                chat == null || chat.messages.isEmpty() -> EmptyChat(emptyTitle, hasKey = model != null, onOpenSettings)
+                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { chat.regenerate(model) })
+            }
+        }
+        if (blocker == null) {
+            Composer(
+                value = input,
+                onValueChange = { input = it },
+                placeholder = placeholder,
+                modelName = model?.let(::shortName) ?: "Add a model",
+                onPickModel = { picking = true },
+                onSend = ::send,
+                busy = chat?.busy == true,
+                onStop = { chat?.stop() },
+                plusMenu = plusMenu,
+                modifier = Modifier.padding(start = OwlexSpace.sm, end = OwlexSpace.sm, bottom = OwlexSpace.xs)
+            )
+        }
+    }
+
+    if (picking) ModelSheet(onDismiss = { picking = false }, onOpenSettings = { picking = false; onOpenSettings() })
+}
+
+/** "Gemini Flash-Lite" → "Flash-Lite", as the composer shows it. */
+private fun shortName(model: Gemini.Model): String = model.name.removePrefix("Gemini ").ifBlank { model.name }
+
+/** Before the first message: the clay star and a greeting, in the middle of the page. */
+@Composable
+private fun EmptyChat(title: String, hasKey: Boolean, onOpenSettings: () -> Unit) {
+    Column(
+        Modifier.fillMaxSize().padding(horizontal = OwlexSpace.xxl),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        Icon(Iconsax.MagicStar, null, Modifier.size(36.dp), tint = OwlexColors.Accent)
+        Spacer(Modifier.height(OwlexSpace.md))
+        Text(title, style = OwlexType.Display, color = OwlexColors.TextPrimary, textAlign = TextAlign.Center)
+        if (!hasKey) {
+            Spacer(Modifier.height(OwlexSpace.xl))
+            Text(
+                "OwlexAi runs on Google's free Gemini models. Add your free Google AI key to start.",
+                style = OwlexType.Hint, color = OwlexColors.TextSecondary, textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(OwlexSpace.md))
+            PrimaryButton("Add a Google AI key", onOpenSettings, Modifier.width(240.dp))
+        }
+    }
+}
+
+/**
+ * The white rounded card at the bottom: the message on top; under it the + button, the
+ * model and the clay send button (a black stop button while a reply is written).
+ */
+@Composable
+private fun Composer(
+    value: String,
+    onValueChange: (String) -> Unit,
+    placeholder: String,
+    modelName: String,
+    onPickModel: () -> Unit,
+    onSend: () -> Unit,
+    busy: Boolean,
+    onStop: () -> Unit,
+    plusMenu: List<MenuEntry>,
+    modifier: Modifier = Modifier
+) {
+    var plusOpen by remember { mutableStateOf(false) }
+    Column(
+        modifier
+            .fillMaxWidth()
+            .softShadow(OwlexRadius.ComposerShape, 8.dp)
+            .clip(OwlexRadius.ComposerShape)
+            .background(OwlexColors.Surface)
+            .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.ComposerShape)
+            .padding(start = OwlexSpace.sm, end = OwlexSpace.sm, top = OwlexSpace.md, bottom = OwlexSpace.sm)
+    ) {
+        Box(Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.xs).heightIn(min = 26.dp)) {
+            if (value.isEmpty()) Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            BasicTextField(
+                value = value,
+                onValueChange = onValueChange,
+                textStyle = OwlexType.Bar.copy(color = OwlexColors.TextPrimary),
+                cursorBrush = SolidColor(OwlexColors.Accent),
+                maxLines = 7,
+                modifier = Modifier.fillMaxWidth()
+            )
+        }
+        Spacer(Modifier.height(OwlexSpace.sm))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box {
+                RoundIconButton(Iconsax.Add, "More", { plusOpen = true }, style = IconStyle.Filled, size = OwlexSize.ComposerAction)
+                OwlexMenu(plusOpen, { plusOpen = false }, plusMenu)
+            }
+            Spacer(Modifier.width(OwlexSpace.xs))
+            Row(
+                Modifier
+                    .height(OwlexSize.ModelPill)
+                    .clip(OwlexRadius.PillShape)
+                    .clickable(onClick = onPickModel)
+                    .padding(horizontal = OwlexSpace.sm),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(modelName, style = OwlexType.CardTitle, color = OwlexColors.TextSecondary, maxLines = 1)
+                Spacer(Modifier.width(4.dp))
+                Icon(Iconsax.ChevronDown, null, Modifier.size(16.dp), tint = OwlexColors.TextSecondary)
+            }
+            Spacer(Modifier.weight(1f))
+            if (busy) {
+                Box(
+                    Modifier.size(OwlexSize.SendButton).clip(CircleShape).background(OwlexColors.Primary).clickable(onClick = onStop),
+                    contentAlignment = Alignment.Center
+                ) { Icon(Iconsax.StopBold, "Stop", Modifier.size(18.dp), tint = OwlexColors.OnPrimary) }
+            } else {
+                val ready = value.isNotBlank()
+                Box(
+                    Modifier
+                        .size(OwlexSize.SendButton)
+                        .clip(CircleShape)
+                        .background(if (ready) OwlexColors.Accent else OwlexColors.Accent.copy(alpha = 0.35f))
+                        .clickable(enabled = ready, onClick = onSend),
+                    contentAlignment = Alignment.Center
+                ) { Icon(Iconsax.ArrowUp, "Send", Modifier.size(20.dp), tint = OwlexColors.OnAccent) }
+            }
+        }
+    }
+}
+
+/** One line about a model, from its id. */
+private fun describe(model: Gemini.Model): String {
+    val id = model.id.lowercase()
+    return when {
+        "flash-lite" in id -> "Fastest, with the most free use each day"
+        "flash" in id -> "Smart and fast for everyday tasks and code"
+        "gemma" in id -> "Google's open model"
+        else -> "A Gemini model"
+    }
+}
+
+/** The "Select model" sheet: the key's free models, the picked one with a blue check. */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
+    val context = LocalContext.current
+    val models by Gemini.models.collectAsState()
+    val selected = selectedModel()
+    val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = state,
+        shape = OwlexRadius.SheetShape,
+        containerColor = OwlexColors.Background,
+        scrimColor = OwlexColors.Scrim,
+        dragHandle = {
+            Box(
+                Modifier
+                    .padding(top = OwlexSpace.sm, bottom = OwlexSpace.xs)
+                    .size(OwlexSize.SheetHandle, 5.dp)
+                    .clip(OwlexRadius.PillShape)
+                    .background(OwlexColors.FillSelected)
+            )
+        }
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = OwlexSpace.md)
+                .padding(bottom = OwlexSpace.xl)
+        ) {
+            Text(
+                "Select model", Modifier.fillMaxWidth().padding(vertical = OwlexSpace.sm),
+                style = OwlexType.TopTitle, color = OwlexColors.TextPrimary, textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(OwlexSpace.xs))
+            if (models.isEmpty()) {
+                GroupCard {
+                    ListRow(
+                        "Add a Google AI key",
+                        subtitle = "It is free, and unlocks Google's Gemini models in every chat and project",
+                        icon = Iconsax.Global,
+                        onClick = onOpenSettings
+                    ) { Icon(Iconsax.ArrowRight, null, Modifier.size(18.dp), tint = OwlexColors.IconMuted) }
+                }
+            } else {
+                GroupCard {
+                    models.forEachIndexed { i, m ->
+                        if (i > 0) RowDivider()
+                        ListRow(
+                            m.name,
+                            subtitle = describe(m),
+                            onClick = {
+                                Chats.modelId = m.id
+                                Settings.setChatModel(context, m.id)
+                                onDismiss()
+                            }
+                        ) {
+                            if (i == 0) {
+                                Badge("Free")
+                                Spacer(Modifier.width(OwlexSpace.xs))
+                            }
+                            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                                if (m.id == selected?.id) Icon(Iconsax.TickCircleBold, "Selected", Modifier.size(22.dp), tint = OwlexColors.Check)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(OwlexSpace.sm))
+                Text(
+                    "Free models from your Google AI key. Models with no free use are hidden.",
+                    Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md),
+                    style = OwlexType.Hint, color = OwlexColors.TextTertiary, textAlign = TextAlign.Center
+                )
+            }
+        }
+    }
+}
+
+/** Centered progress for a project whose Linux is being copied, or why it failed. */
+@Composable
+fun ProjectBlocker(title: String, detail: String, working: Boolean, action: (@Composable () -> Unit)? = null) {
+    Column(
+        Modifier.fillMaxSize().padding(OwlexSpace.xxl),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        if (working) {
+            CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.5.dp, color = OwlexColors.Accent)
+            Spacer(Modifier.height(OwlexSpace.md))
+        }
+        Text(title, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary, textAlign = TextAlign.Center)
+        Spacer(Modifier.height(OwlexSpace.xxs))
+        Text(detail, style = OwlexType.Hint, color = OwlexColors.TextTertiary, textAlign = TextAlign.Center)
+        if (action != null) {
+            Spacer(Modifier.height(OwlexSpace.md))
+            action()
+        }
+    }
+}

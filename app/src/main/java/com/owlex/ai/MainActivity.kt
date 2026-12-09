@@ -1,7 +1,6 @@
 package com.owlex.ai
 
 import androidx.compose.runtime.remember
-import com.owlex.ai.ui.screens.ProjectScreen
 import com.owlex.ai.linux.LinuxEnv
 import android.content.ActivityNotFoundException
 import android.graphics.Color
@@ -21,12 +20,11 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
-import com.owlex.ai.ui.screens.DesignSystemScreen
+import com.owlex.ai.llm.Chats
+import com.owlex.ai.ui.screens.HomeScreen
 import com.owlex.ai.ui.screens.LogScreen
-import com.owlex.ai.ui.screens.MainScreen
-import com.owlex.ai.ui.screens.ModelsHelpScreen
-import com.owlex.ai.ui.screens.ModelsScreen
-import com.owlex.ai.ui.screens.SideChatScreen
+import com.owlex.ai.ui.screens.Place
+import com.owlex.ai.ui.screens.ProjectsScreen
 import com.owlex.ai.ui.screens.SettingsScreen
 import com.owlex.ai.ui.screens.TerminalScreen
 import com.owlex.ai.ui.screens.LinuxScreen
@@ -34,8 +32,8 @@ import com.owlex.ai.ui.theme.OwlexTheme
 import com.owlex.ai.ui.theme.ThemeMode
 import com.owlex.ai.update.UpdateManager
 
-/** Main holds Home, Chat and Apps; the other screens open from its menu and buttons. */
-private enum class Screen { Main, Settings, Models, ModelsHelp, SideChat, DesignSystem, Log, Terminal, Linux, Project }
+/** Main is the chat with its drawer; the other screens open from the drawer and menus. */
+private enum class Screen { Main, Settings, Log, Terminal, Linux, Projects }
 
 class MainActivity : ComponentActivity() {
 
@@ -69,16 +67,15 @@ class MainActivity : ComponentActivity() {
             }
 
             OwlexTheme(dark) {
-                // A small back stack: Log opens from Main, Settings or Design System.
                 var stack by rememberSaveable { mutableStateOf(listOf(Screen.Main)) }
                 val updateState by UpdateManager.state.collectAsState()
-                // The project open on the Project screen, and the Linux the Terminal opens in
-                // (a project's own, or null for the Linux in use).
-                var projectId by rememberSaveable { mutableStateOf<String?>(null) }
+                // The chat on the main page ("c:<id>", or "p:<id>" for a project's), and the
+                // Linux the Terminal opens in (a project's own, or null for the Linux in use).
+                // The app opens on a new chat.
+                var target by rememberSaveable { mutableStateOf("c:" + Chats.newId()) }
                 var terminalEnv by remember { mutableStateOf<LinuxEnv.Env?>(null) }
 
-                // Keeps each screen's state (the tab you were on, scroll positions) while
-                // another screen is on top, so back returns to exactly where you were.
+                // Keeps each screen's state while another screen is on top.
                 val saved = rememberSaveableStateHolder()
 
                 fun open(screen: Screen) { stack = stack + screen }
@@ -91,48 +88,33 @@ class MainActivity : ComponentActivity() {
 
                 saved.SaveableStateProvider(stack.last().name) {
                     when (stack.last()) {
-                        Screen.Main -> MainScreen(
-                            updateState = updateState,
-                            onInstallUpdate = ::installUpdate,
-                            onOpenSettings = { open(Screen.Settings) },
-                            onOpenLog = { open(Screen.Log) },
-                            onCheckUpdates = { UpdateManager.checkAndDownload() },
-                            onOpenApp = { id ->
-                                when (id) {
-                                    "models" -> open(Screen.Models)
-                                    "sidechat" -> open(Screen.SideChat)
-                                    "terminal" -> { terminalEnv = null; open(Screen.Terminal) }
-                                    "linux" -> open(Screen.Linux)
-                                    else -> Toast.makeText(this, "Coming soon", Toast.LENGTH_SHORT).show()
+                        Screen.Main -> HomeScreen(
+                            target = target,
+                            onTarget = { target = it },
+                            onOpen = { place ->
+                                when (place) {
+                                    Place.Projects -> open(Screen.Projects)
+                                    Place.Linux -> open(Screen.Linux)
+                                    Place.Terminal -> { terminalEnv = null; open(Screen.Terminal) }
+                                    Place.Settings -> open(Screen.Settings)
+                                    Place.Log -> open(Screen.Log)
                                 }
                             },
-                            onOpenModelsHelp = { open(Screen.ModelsHelp) },
-                            onOpenProject = { id -> projectId = id; open(Screen.Project) }
-                        )
-                        Screen.Project -> ProjectScreen(
-                            projectId = projectId.orEmpty(),
-                            onBack = ::back,
                             onOpenTerminal = { env -> terminalEnv = env; open(Screen.Terminal) },
-                            onManageModels = { open(Screen.Models) }
+                            updateState = updateState,
+                            onInstallUpdate = ::installUpdate
                         )
-                        Screen.Models -> ModelsScreen(onBack = ::back, onHelp = { open(Screen.ModelsHelp) })
-                        Screen.ModelsHelp -> ModelsHelpScreen(onBack = ::back)
-                        Screen.SideChat -> SideChatScreen(onBack = ::back, onManageModels = { open(Screen.Models) })
+                        Screen.Projects -> ProjectsScreen(
+                            onBack = ::back,
+                            onOpenProject = { id -> target = "p:$id"; back() },
+                            onOpenLinux = { open(Screen.Linux) }
+                        )
                         Screen.Settings -> SettingsScreen(
                             themeMode = themeMode,
                             onThemeModeChange = {
                                 themeMode = it
                                 Settings.setThemeMode(this, it)
                             },
-                            versionName = versionName,
-                            updateState = updateState,
-                            onCheckUpdates = { UpdateManager.checkAndDownload() },
-                            onInstallUpdate = ::installUpdate,
-                            onOpenLog = { open(Screen.Log) },
-                            onOpenDesignSystem = { open(Screen.DesignSystem) },
-                            onBack = ::back
-                        )
-                        Screen.DesignSystem -> DesignSystemScreen(
                             versionName = versionName,
                             updateState = updateState,
                             onCheckUpdates = { UpdateManager.checkAndDownload() },

@@ -12,6 +12,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.rotate
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
@@ -51,7 +53,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -61,7 +62,6 @@ import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -72,90 +72,15 @@ import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
-import com.owlex.ai.Settings
-import com.owlex.ai.llm.ChatController
 import com.owlex.ai.llm.ChatMessage
-import com.owlex.ai.llm.Chats
-import com.owlex.ai.llm.ChatModel
-import com.owlex.ai.llm.Gemini
-import com.owlex.ai.llm.LlmEngine
-import com.owlex.ai.models.ModelCatalog
-import com.owlex.ai.models.ModelDownloader
-import com.owlex.ai.ui.components.Composer
-import com.owlex.ai.ui.components.HintText
-import com.owlex.ai.ui.components.PrimaryButton
 import com.owlex.ai.ui.components.edgeFade
 import com.owlex.ai.ui.theme.OwlexColors
 import com.owlex.ai.ui.theme.OwlexSize
 import com.owlex.ai.ui.theme.OwlexSpace
 import com.owlex.ai.ui.theme.OwlexType
-
-/**
- * A conversation with the on-device model: the messages, and the composer whose picker
- * lists the downloaded models. Used by the main chat and by the side chat.
- */
-@Composable
-fun ConversationPage(
-    chat: ChatController,
-    emptyHint: String,
-    onManageModels: () -> Unit,
-    placeholder: String = "How can I help you today?"
-) {
-    val context = LocalContext.current
-    var input by rememberSaveable { mutableStateOf("") }
-    val states by ModelDownloader.states.collectAsState()
-    val cloud by Gemini.models.collectAsState()
-    // The models on the phone, then Google's when a key is set.
-    val downloaded: List<ChatModel> =
-        ModelCatalog.models.filter { states[it.id] == ModelDownloader.State.Downloaded }.map { ChatModel.Local(it) } +
-            cloud.map { ChatModel.Cloud(it) }
-    val selected = downloaded.firstOrNull { it.id == Chats.modelId } ?: downloaded.firstOrNull()
-
-    fun send() {
-        val text = input.trim()
-        if (text.isEmpty() || chat.busy) return
-        input = ""
-        chat.send(text, selected)
-    }
-
-    Column(Modifier.fillMaxSize()) {
-        Box(Modifier.weight(1f).fillMaxWidth()) {
-            if (chat.messages.isEmpty()) {
-                Column(
-                    Modifier.fillMaxSize().padding(horizontal = OwlexSpace.xxl),
-                    verticalArrangement = Arrangement.Center,
-                    horizontalAlignment = Alignment.CenterHorizontally
-                ) {
-                    HintText(emptyHint)
-                    if (downloaded.isEmpty()) {
-                        Spacer(Modifier.height(OwlexSpace.md))
-                        HintText("First, download a model to run on your phone, or add a free Google AI key in Settings.")
-                        Spacer(Modifier.height(OwlexSpace.md))
-                        PrimaryButton("Get a model", onManageModels, Modifier.width(200.dp))
-                    }
-                }
-            } else {
-                Conversation(chat.messages, busy = chat.busy, onRegenerate = { chat.regenerate(selected) })
-            }
-        }
-        Composer(
-            value = input,
-            onValueChange = { input = it },
-            model = selected?.name ?: "No model",
-            models = downloaded.map { it.name },
-            onModelChange = { name ->
-                val model = downloaded.firstOrNull { it.name == name }
-                Chats.modelId = model?.id
-                Settings.setChatModel(context, model?.id)
-            },
-            onSend = ::send,
-            placeholder = placeholder,
-            busy = chat.busy,
-            onStop = chat::stop,
-            modifier = Modifier.padding(start = OwlexSpace.md, end = OwlexSpace.md, top = OwlexSpace.xs)
-        )
-    }
-}
+import com.owlex.ai.ui.theme.OwlexRadius
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.layout.BoxWithConstraints
 
 /** What the list shows: the user's messages, replies, and the work between them. */
 private sealed interface Item {
@@ -216,8 +141,9 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
     return out
 }
 
+/** The messages of a chat, newest at the bottom, following the reply as it is written. */
 @Composable
-private fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerate: () -> Unit) {
+internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerate: () -> Unit) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
     val lastLength = (last?.text?.length ?: 0) + (last?.output?.length ?: 0)
@@ -237,7 +163,7 @@ private fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerat
         state = listState,
         modifier = Modifier.fillMaxSize().edgeFade(),
         contentPadding = PaddingValues(horizontal = OwlexSpace.lg, vertical = OwlexSize.EdgeFade),
-        verticalArrangement = Arrangement.spacedBy(OwlexSpace.md)
+        verticalArrangement = Arrangement.spacedBy(OwlexSpace.lg)
     ) {
         items(rows, key = { it.key }) { item ->
             when (item) {
@@ -261,22 +187,22 @@ private fun shownText(text: String): String {
     return if (at < 0) text else text.substring(0, at).trimEnd()
 }
 
-/** The user's message: a full-width box with a thin border. */
+/** The user's message: a grey bubble on the right, at most four fifths of the width. */
 @Composable
 private fun UserMessage(text: String) {
-    val shape = RoundedCornerShape(14.dp)
-    SelectionContainer {
-        Text(
-            text,
-            Modifier
-                .fillMaxWidth()
-                .clip(shape)
-                .background(OwlexColors.Surface)
-                .border(OwlexSize.Hairline, OwlexColors.Border, shape)
-                .padding(horizontal = OwlexSpace.md, vertical = 12.dp),
-            style = OwlexType.Body,
-            color = OwlexColors.TextPrimary
-        )
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        SelectionContainer {
+            Text(
+                text,
+                Modifier
+                    .widthIn(max = maxWidth * 0.82f)
+                    .clip(OwlexRadius.BubbleShape)
+                    .background(OwlexColors.UserBubble)
+                    .padding(horizontal = OwlexSpace.md, vertical = 10.dp),
+                style = OwlexType.Body,
+                color = OwlexColors.TextPrimary
+            )
+        }
     }
 }
 
@@ -306,11 +232,7 @@ private fun AssistantMessage(
         }
         if (!message.streaming && showActions) {
             Spacer(Modifier.height(OwlexSpace.xs))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    message.stats.orEmpty(), Modifier.weight(1f),
-                    style = OwlexType.Hint, color = OwlexColors.TextHint, maxLines = 2
-                )
+            Row(Modifier.offset(x = (-8).dp), verticalAlignment = Alignment.CenterVertically) {
                 ReplyAction(Iconsax.Copy, "Copy") {
                     context.getSystemService(ClipboardManager::class.java)
                         .setPrimaryClip(ClipData.newPlainText("Owly", fullText()))
@@ -644,21 +566,29 @@ private fun ReplyAction(icon: ImageVector, description: String, onClick: () -> U
     }
 }
 
-/** "Working" with dots that come and go, or which model is loading. */
+/** The clay star that breathes while Owly thinks, then "Thinking…". */
 @Composable
 private fun Working() {
-    val status by LlmEngine.status.collectAsState()
-    val loading = status as? LlmEngine.Status.Loading
     val transition = rememberInfiniteTransition(label = "working")
+    val scale by transition.animateFloat(
+        initialValue = 0.75f, targetValue = 1.1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse"
+    )
     val dots by transition.animateFloat(
         initialValue = 0f, targetValue = 4f,
         animationSpec = infiniteRepeatable(tween(1400)), label = "dots"
     )
-    val label = if (loading != null) "Loading ${loading.model.name}" else "Working"
-    Text(
-        label + ".".repeat(dots.toInt().coerceAtMost(3)),
-        Modifier.padding(vertical = OwlexSpace.xxs),
-        style = OwlexType.Body,
-        color = OwlexColors.TextTertiary
-    )
+    Row(Modifier.padding(vertical = OwlexSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            Iconsax.MagicStar, null,
+            Modifier.size(22.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+            tint = OwlexColors.Accent
+        )
+        Spacer(Modifier.width(OwlexSpace.xs))
+        Text(
+            "Thinking" + ".".repeat(dots.toInt().coerceAtMost(3)),
+            style = OwlexType.Body,
+            color = OwlexColors.TextTertiary
+        )
+    }
 }

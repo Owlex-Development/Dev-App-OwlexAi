@@ -21,8 +21,7 @@ import java.util.Locale
 
 /**
  * Google's Gemini API, with the user's own key (free from Google AI Studio). Its models sit
- * in the model picker next to the ones on the phone and work everywhere they do: the chat,
- * the side chat and projects with their Linux. The key never goes in a URL or the log.
+ * in the model picker and work everywhere: chats and projects with their Linux. The key never goes in a URL or the log.
  */
 object Gemini {
     private const val TAG = "Gemini"
@@ -52,6 +51,9 @@ object Gemini {
         _models.value = Settings.geminiModels(app)?.let(::parseCached) ?: DEFAULTS
         scope.launch { runCatching { refresh() } }
     }
+
+    /** The creativity picked in Settings. */
+    fun temperature(): Float = Settings.temperature(app)
 
     fun key(): String? = if (::app.isInitialized) Settings.googleKey(app) else null
 
@@ -174,7 +176,7 @@ object Gemini {
      */
     suspend fun generate(
         modelId: String,
-        turns: List<LlmEngine.Turn>,
+        turns: List<Turn>,
         temperature: Float,
         stopWhen: (String) -> Boolean,
         onText: (String) -> Unit

@@ -7,7 +7,6 @@ import androidx.compose.runtime.setValue
 import com.owlex.ai.AppLog
 import java.io.File
 import com.owlex.ai.linux.LinuxEnv
-import com.owlex.ai.models.OfflineModel
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -39,7 +38,10 @@ data class ChatMessage(
     val cwd: String? = null
 )
 
-/** One conversation: its messages, and sending to the selected on-device model. */
+/** One turn of the history sent to the model: system, user or assistant. */
+data class Turn(val role: String, val text: String)
+
+/** One conversation: its messages, and sending them to the picked Gemini model. */
 class ChatController(
     private val name: String,
     private val scope: CoroutineScope,
@@ -47,6 +49,8 @@ class ChatController(
     private val linux: () -> LinuxEnv.Env? = { null },
     /** Where the messages are kept between launches, or null to keep them in memory only. */
     private val store: File? = null,
+    /** Called on the main thread after the messages were saved. */
+    private val onSaved: (List<ChatMessage>) -> Unit = {},
     private val systemPrompt: () -> String
 ) {
     val messages = mutableStateListOf<ChatMessage>()
@@ -60,12 +64,13 @@ class ChatController(
 
     /** Writes the finished messages to [store]. */
     private fun save() {
-        val file = store ?: return
         val snapshot = messages.filter { !it.streaming }
+        onSaved(snapshot)
+        val file = store ?: return
         scope.launch(Dispatchers.IO) { runCatching { ChatStore.write(file, snapshot) }.onFailure { AppLog.e(TAG, "$name: could not save the chat", it) } }
     }
 
-    fun send(text: String, model: ChatModel?) {
+    fun send(text: String, model: Gemini.Model?) {
         if (busy) return
         messages += ChatMessage(System.nanoTime(), fromUser = true, text = text)
         save()
@@ -73,7 +78,7 @@ class ChatController(
     }
 
     /** Writes the last reply again (the model samples, so it comes out different). */
-    fun regenerate(model: ChatModel?) {
+    fun regenerate(model: Gemini.Model?) {
         if (busy) return
         val last = messages.lastOrNull() ?: return
         if (last.fromUser) return
@@ -82,28 +87,27 @@ class ChatController(
         reply(model)
     }
 
-    private fun history(): List<LlmEngine.Turn> =
-        listOf(LlmEngine.Turn("system", systemPrompt())) +
+    private fun history(): List<Turn> =
+        listOf(Turn("system", systemPrompt())) +
             messages.filter { !it.note && !it.streaming }.map {
                 when {
-                    it.tool -> LlmEngine.Turn("user", "Output of your command:\n" + it.text)
-                    it.fromUser -> LlmEngine.Turn("user", it.text)
-                    else -> LlmEngine.Turn("assistant", it.text)
+                    it.tool -> Turn("user", "Output of your command:\n" + it.text)
+                    it.fromUser -> Turn("user", it.text)
+                    else -> Turn("assistant", it.text)
                 }
             }
 
-    private fun reply(model: ChatModel?) {
+    private fun reply(model: Gemini.Model?) {
         if (model == null) {
             messages += ChatMessage(
                 System.nanoTime(), fromUser = false, note = true,
-                text = "No model yet. Download one on the Models page (Apps → Models), or add a Google AI key in Settings, then pick it below."
+                text = "No model yet. Add your free Google AI key in Settings (menu → Settings → Google AI), then pick a model below."
             )
             return
         }
         job = scope.launch {
             busy = true
             try {
-                if (model is ChatModel.Local) LlmEngine.ensureLoaded(model.model)
                 // The model may run Linux commands: write, run what it asked, write again.
                 for (step in 0 until MAX_COMMANDS + 1) {
                     val linux = linux()
@@ -117,10 +121,7 @@ class ChatController(
                         scope.launch { update(replyId) { if (it.streaming) it.copy(text = text) else it } }
                         Unit
                     }
-                    val stats = when (model) {
-                        is ChatModel.Local -> LlmEngine.generate(history(), stopWhen = stopWhen, onText = onText).toString()
-                        is ChatModel.Cloud -> Gemini.generate(model.model.id, history(), LlmEngine.temperature(), stopWhen, onText)
-                    }
+                    val stats = Gemini.generate(model.id, history(), Gemini.temperature(), stopWhen, onText)
                     val written = latest.get()
                     val command = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
                     // Keep the reply up to the end of the command block: what follows is made up.
@@ -238,26 +239,8 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
             "Never print the key or write it into files." else "")
 }
 
-/** The app's two conversations: the main chat and the side chat that explains it. */
-object Chats {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-
-    /** The model picked in the composer (shared by both chats); saved in Settings. */
-    var modelId by mutableStateOf<String?>(null)
-
-    val main = ChatController("main", scope, store = null) {
-        "You are Owly, a helpful assistant in the OwlexAi app, running offline on the user's phone. " +
-            "Answer in the language the user writes in. Be clear and concise. Format answers with " +
-            "Markdown when it helps: headings, lists, tables, and fenced code blocks with the language."
-    }
-
-    val side: ChatController = ChatController("side", scope) {
-        val transcript = main.transcript(6000)
-        "You are Owly's side helper in the OwlexAi app. The user is reading their main conversation " +
-            "with Owly and comes to you to understand it better: terms, ideas or parts of the replies " +
-            "they did not get. Explain simply, with short examples when useful, and answer in the " +
-            "language the user writes in. Use Markdown when it helps. Use the conversation below as context." +
-            if (transcript.isBlank()) "\n\n(The main conversation is empty so far.)"
-            else "\n\n--- Main conversation ---\n$transcript\n--- End ---"
-    }
-}
+/** The system prompt of every chat that is not in a project. */
+internal const val CHAT_PROMPT =
+    "You are Owly, a helpful assistant in the OwlexAi app. Answer in the language the user writes in. " +
+        "Be clear and concise. Format answers with Markdown when it helps: headings, lists, tables, " +
+        "and fenced code blocks with the language."

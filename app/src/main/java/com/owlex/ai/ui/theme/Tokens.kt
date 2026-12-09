@@ -1,5 +1,6 @@
 package com.owlex.ai.ui.theme
 
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -19,19 +20,27 @@ import androidx.compose.ui.unit.sp
 import com.owlex.ai.R
 
 /*
- * Owlex design tokens. Values were measured from the reference screens (an iPhone at
- * 393 pt wide), 1 pt = 1 dp. Every screen and component reads from here; nothing
- * hard-codes a color or a size of its own.
+ * OwlexAi design tokens, taken from the reference screens (a warm, paper-like chat app):
+ * off-white pages, a slightly darker side drawer, white cards with hairline borders, grey
+ * pills, a black "New chat" capsule and a clay-orange send button. Every screen and
+ * component reads from here; nothing hard-codes a color or a size of its own.
  */
 
 /** The colors that change between light and dark mode. */
 @Immutable
 data class OwlexPalette(
     val isDark: Boolean,
+    /** The page behind everything. */
     val background: Color,
+    /** The side drawer, a shade darker than the page. */
+    val drawer: Color,
+    /** Cards, the composer, sheets' groups, menus. */
     val surface: Color,
+    /** Grey circles and pills: the + button, the model pill, code. */
     val fill: Color,
+    /** The selected row in the drawer. */
     val fillSelected: Color,
+    /** Hairlines around white surfaces. */
     val border: Color,
     val divider: Color,
     val textPrimary: Color,
@@ -41,74 +50,87 @@ data class OwlexPalette(
     val textHint: Color,
     val icon: Color,
     val iconMuted: Color,
+    /** The black capsule ("New chat"), white in dark mode. */
     val primary: Color,
     val onPrimary: Color,
-    val skyFade: Color,
+    /** Clay orange: the send button. */
+    val accent: Color,
+    val onAccent: Color,
+    /** The blue check of the picked model. */
+    val check: Color,
+    /** Small labels such as "Free". */
+    val badge: Color,
+    /** The user's message bubble. */
+    val userBubble: Color,
     val menu: Color,
     val scrim: Color
 )
 
-/** Light: measured from the reference screens. */
 val LightPalette = OwlexPalette(
     isDark = false,
-    background = Color(0xFFF9F9F9),       // page
-    surface = Color(0xFFFFFFFF),          // cards, tiles, round buttons
-    fill = Color(0xFFF3F3F3),             // prompt and search bars
-    fillSelected = Color(0xFFECECEC),     // selected tab pill
-    border = Color(0xFFEBEBEB),           // 1 dp hairlines around white surfaces
-    divider = Color(0xFFF0F0F0),
-    textPrimary = Color(0xFF0D0D0D),      // "Good morning", titles, labels
-    textSecondary = Color(0xFF5D5D5D),    // "What are we tackling today?"
-    textTertiary = Color(0xFF8F8F8F),     // card subtitles
-    textPlaceholder = Color(0xFFA3A3A3),  // "Ask anything", "Search"
-    textHint = Color(0xFF9B9B9B),         // "Tap and hold an item…"
-    icon = Color(0xFF1A1A1A),
-    iconMuted = Color(0xFF6B6B6B),        // unselected tab icons
-    primary = Color(0xFF0D0D0D),          // "Continue" capsule
+    background = Color(0xFFF8F8F6),
+    drawer = Color(0xFFF3F3EF),
+    surface = Color(0xFFFFFFFF),
+    fill = Color(0xFFF0EFEA),
+    fillSelected = Color(0xFFDEDEDA),
+    border = Color(0xFFE8E7E3),
+    divider = Color(0xFFE5E4DF),
+    textPrimary = Color(0xFF141413),
+    textSecondary = Color(0xFF6B6B66),
+    textTertiary = Color(0xFF8C8B86),
+    textPlaceholder = Color(0xFF9A9993),
+    textHint = Color(0xFF9A9993),
+    icon = Color(0xFF141413),
+    iconMuted = Color(0xFF6B6B66),
+    primary = Color(0xFF121212),
     onPrimary = Color(0xFFFFFFFF),
-    skyFade = Color(0xFFEAF6FF),
-    menu = Color(0xEBF7F7F7),             // frosted long-press menu
-    scrim = Color(0x1F000000)             // dims the page behind it
+    accent = Color(0xFFC96442),
+    onAccent = Color(0xFFFFFFFF),
+    check = Color(0xFF3266D4),
+    badge = Color(0xFFEDEDE9),
+    userBubble = Color(0xFFF0EFEA),
+    menu = Color(0xFFFFFFFF),
+    scrim = Color(0x66000000)
 )
 
-/**
- * Dark, for OLED screens: the page is pure black (those pixels are off), and surfaces
- * are only just lifted from it, so the screen stays mostly black.
- */
 val DarkPalette = OwlexPalette(
     isDark = true,
-    background = Color(0xFF000000),
-    surface = Color(0xFF0F0F0F),
-    fill = Color(0xFF171717),
-    fillSelected = Color(0xFF222222),
-    border = Color(0xFF1F1F1F),
-    divider = Color(0xFF161616),
-    textPrimary = Color(0xFFF2F2F2),
-    textSecondary = Color(0xFFA6A6A6),
-    textTertiary = Color(0xFF7A7A7A),
-    textPlaceholder = Color(0xFF666666),
-    textHint = Color(0xFF6E6E6E),
-    icon = Color(0xFFEDEDED),
-    iconMuted = Color(0xFF8A8A8A),
-    primary = Color(0xFFF2F2F2),          // the capsule turns white on black
-    onPrimary = Color(0xFF000000),
-    skyFade = Color(0xFF07243D),
-    menu = Color(0xEB1C1C1C),
+    background = Color(0xFF262624),
+    drawer = Color(0xFF1F1E1D),
+    surface = Color(0xFF30302E),
+    fill = Color(0xFF3A3A37),
+    fillSelected = Color(0xFF454542),
+    border = Color(0xFF3D3D3A),
+    divider = Color(0xFF3A3936),
+    textPrimary = Color(0xFFECECE9),
+    textSecondary = Color(0xFFA6A59F),
+    textTertiary = Color(0xFF8A8984),
+    textPlaceholder = Color(0xFF7E7D78),
+    textHint = Color(0xFF7E7D78),
+    icon = Color(0xFFECECE9),
+    iconMuted = Color(0xFFA6A59F),
+    primary = Color(0xFFECECE9),
+    onPrimary = Color(0xFF141413),
+    accent = Color(0xFFD97757),
+    onAccent = Color(0xFFFFFFFF),
+    check = Color(0xFF6A9BF4),
+    badge = Color(0xFF3A3A37),
+    userBubble = Color(0xFF141413),
+    menu = Color(0xFF30302E),
     scrim = Color(0x99000000)
 )
 
 val LocalOwlexPalette = staticCompositionLocalOf { LightPalette }
 
 object OwlexColors {
-    // Neutrals: follow the current palette (light or dark).
     val Background: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.background
+    val Drawer: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.drawer
     val Surface: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.surface
     val Fill: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.fill
     val FillSelected: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.fillSelected
     val Border: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.border
     val Divider: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.divider
 
-    // Text
     val TextPrimary: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.textPrimary
     val TextSecondary: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.textSecondary
     val TextTertiary: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.textTertiary
@@ -117,103 +139,109 @@ object OwlexColors {
     val Icon: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.icon
     val IconMuted: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.iconMuted
 
-    // Actions
     val Primary: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.primary
     val OnPrimary: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.onPrimary
+    val Accent: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.accent
+    val OnAccent: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.onAccent
+    val Check: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.check
+    val Badge: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.badge
+    val UserBubble: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.userBubble
     val Menu: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.menu
     val Scrim: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.scrim
 
-    // Hero (onboarding sky). The same in both modes, except where it fades into the page.
-    val SkyTop = Color(0xFF0B98F5)
-    val SkyGlow = Color(0xFF5CC3FF)
-    val SkyFade: Color @Composable @ReadOnlyComposable get() = LocalOwlexPalette.current.skyFade
-    val Bubble = Color(0xFF6CCDFB)
-    val BubbleText = Color(0xFFE8F8FF)
-    val OnSkyButton = Color(0xFF33D1F7)      // the round menu button on blue
-
-    // Feature accents (icon blobs on tiles). The same in both modes.
-    val Graphite = Color(0xFF2B2B2B)
-    val Yellow = Color(0xFFFFC400)
-    val Orange = Color(0xFFFF9F0A)
-    val Sky = Color(0xFF2BB8F2)
-    val Blue = Color(0xFF2E9BFF)
-    val Purple = Color(0xFF8A3FFC)
-    val Cobalt = Color(0xFF0A64F0)
-    val Teal = Color(0xFF12C5B4)
-    val Green = Color(0xFF8ED11C)
-    val Pink = Color(0xFFF01D5C)
-
-    // Status
-    val Success = Color(0xFF1DB954)
-    val Error = Color(0xFFE5484D)
+    /** The round avatar at the bottom of the drawer. */
+    val Avatar = Color(0xFF6D5FDB)
+    /** Links in replies. */
+    val Blue = Color(0xFF3266D4)
+    val Success = Color(0xFF2E9E5B)
+    val Error = Color(0xFFD64545)
 }
 
 object OwlexSpace {
     val xxs = 4.dp
     val xs = 8.dp
     val sm = 12.dp
-    val md = 16.dp      // top round buttons inset
-    val lg = 20.dp      // page side margin for cards and bars
+    val md = 16.dp
+    val lg = 20.dp
     val xl = 24.dp
     val xxl = 32.dp
     val xxxl = 48.dp
 }
 
 object OwlexSize {
-    val RoundButton = 44.dp          // menu / voice / settings circles
-    val RoundButtonIcon = 20.dp
-    val Bar = 48.dp                  // "Ask anything" and "Search" pills
-    val BarIcon = 22.dp
-    val TabPillWidth = 64.dp
-    val TabPillHeight = 40.dp
-    val TabIcon = 22.dp
-    val TabBarHeight = 56.dp
-    val NoticeCard = 68.dp
-    val NoticeEmoji = 36.dp
-    val Tile = 112.dp                // feature grid tiles
-    val TileIcon = 30.dp
-    val PrimaryButton = 52.dp        // "Continue"
-    val SendButton = 32.dp           // black circle that replaces the mic once there is text
-    val ComposerAction = 36.dp       // round actions in the composer's bottom row
-    val ComposerRadius = 26.dp
-    val EdgeFade = 28.dp             // fog height at the top and bottom of scrolling areas
+    val RoundButton = 44.dp          // top bar circles, drawer search
+    val RoundButtonIcon = 22.dp
+    val TopBar = 56.dp
+    val DrawerWidth = 304.dp
+    val DrawerRow = 52.dp            // "Chats", "Projects"… pills in the drawer
+    val DrawerIcon = 22.dp
+    val ListRow = 60.dp              // rows in grouped cards
+    val ComposerAction = 40.dp       // + and send circles
+    val SendButton = 40.dp
+    val ModelPill = 36.dp
+    val NewChatPill = 48.dp
+    val Avatar = 40.dp
+    val PrimaryButton = 52.dp
+    val SheetHandle = 36.dp
+    val EdgeFade = 24.dp             // fog at the top and bottom of scrolling areas
     val Hairline = 1.dp
 }
 
 object OwlexRadius {
-    val Tile = 22.dp
-    val Card = 24.dp
-    val Pill = 999.dp
+    val Bubble = 20.dp
+    val Card = 20.dp                 // grouped list cards
+    val Composer = 28.dp
+    val Sheet = 28.dp
+    val Menu = 16.dp
+    val Drawer = 32.dp               // right corners of the drawer
+    val Small = 10.dp                // code, file boxes
 
-    val TileShape: Shape = RoundedCornerShape(Tile)
+    val BubbleShape: Shape = RoundedCornerShape(Bubble)
     val CardShape: Shape = RoundedCornerShape(Card)
+    val TileShape: Shape = RoundedCornerShape(Card)
+    val ComposerShape: Shape = RoundedCornerShape(Composer)
+    val SheetShape: Shape = RoundedCornerShape(topStart = Sheet, topEnd = Sheet)
+    val MenuShape: Shape = RoundedCornerShape(Menu)
+    val DrawerShape: Shape = RoundedCornerShape(topEnd = Drawer, bottomEnd = Drawer)
+    val SmallShape: Shape = RoundedCornerShape(Small)
     val PillShape: Shape = RoundedCornerShape(50)
+    val Circle: Shape = CircleShape
 }
 
 object OwlexType {
-    // Comic Neue: the free (OFL) remake of Comic Sans MS, which itself may not be shipped
-    // in an app. Medium falls back to Regular and SemiBold to Bold.
+    // Comic Neue: the free (OFL) remake of Comic Sans MS. Medium falls back to Regular and
+    // SemiBold to Bold.
     val Family = FontFamily(
         Font(R.font.comic_neue_regular, FontWeight.Normal),
         Font(R.font.comic_neue_bold, FontWeight.Bold)
     )
 
-    val Display = TextStyle(fontFamily = Family, fontWeight = FontWeight.SemiBold, fontSize = 28.sp, lineHeight = 34.sp, letterSpacing = (-0.4).sp)
-    val Title = TextStyle(fontFamily = Family, fontWeight = FontWeight.SemiBold, fontSize = 22.sp, lineHeight = 28.sp, letterSpacing = (-0.2).sp)
-    val Greeting = TextStyle(fontFamily = Family, fontWeight = FontWeight.Medium, fontSize = 18.sp, lineHeight = 24.sp)
+    /** "OwlexAi" at the top of the drawer, in a serif like the reference. */
+    val Wordmark = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Medium, fontSize = 26.sp, lineHeight = 32.sp, letterSpacing = (-0.3).sp)
+    val Display = TextStyle(fontFamily = FontFamily.Serif, fontWeight = FontWeight.Normal, fontSize = 30.sp, lineHeight = 36.sp, letterSpacing = (-0.3).sp)
+    val Title = TextStyle(fontFamily = Family, fontWeight = FontWeight.Bold, fontSize = 22.sp, lineHeight = 28.sp)
+    val Greeting = TextStyle(fontFamily = Family, fontWeight = FontWeight.Bold, fontSize = 18.sp, lineHeight = 24.sp)
     val GreetingSub = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 18.sp, lineHeight = 24.sp)
     val Tile = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 17.sp, lineHeight = 22.sp)
-    val Button = TextStyle(fontFamily = Family, fontWeight = FontWeight.SemiBold, fontSize = 17.sp, lineHeight = 22.sp)
+    val Button = TextStyle(fontFamily = Family, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 22.sp)
+    /** Centered title of the top bar. */
     val TopTitle = TextStyle(fontFamily = Family, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 22.sp)
-    val CardTitle = TextStyle(fontFamily = Family, fontWeight = FontWeight.Medium, fontSize = 15.sp, lineHeight = 20.sp)
-    val Body = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 15.sp, lineHeight = 21.sp)
-    val Bar = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 20.sp)
-    val Hint = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 18.sp)
-    val Label = TextStyle(fontFamily = Family, fontWeight = FontWeight.SemiBold, fontSize = 12.sp, lineHeight = 16.sp, letterSpacing = 0.6.sp)
+    /** The grey line under it. */
+    val TopSubtitle = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 13.sp, lineHeight = 16.sp)
+    /** Drawer rows and list titles. */
+    val Row = TextStyle(fontFamily = Family, fontWeight = FontWeight.Bold, fontSize = 17.sp, lineHeight = 22.sp)
+    val CardTitle = TextStyle(fontFamily = Family, fontWeight = FontWeight.Bold, fontSize = 16.sp, lineHeight = 21.sp)
+    /** Messages and replies. */
+    val Body = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 16.sp, lineHeight = 24.sp)
+    val Bar = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 17.sp, lineHeight = 22.sp)
+    val Hint = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 19.sp)
+    /** Section labels such as "Recents". */
+    val Label = TextStyle(fontFamily = Family, fontWeight = FontWeight.Normal, fontSize = 14.sp, lineHeight = 18.sp)
+    val Badge = TextStyle(fontFamily = Family, fontWeight = FontWeight.Bold, fontSize = 12.sp, lineHeight = 16.sp)
     val Mono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 11.sp, lineHeight = 15.sp)
 }
 
-/** The soft, wide shadow under white cards and round buttons. */
+/** The soft shadow under the composer, the drawer's search circle and menus. */
 fun Modifier.softShadow(shape: Shape, elevation: Dp = 10.dp): Modifier = shadow(
     elevation = elevation,
     shape = shape,
