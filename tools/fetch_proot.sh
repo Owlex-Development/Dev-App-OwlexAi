@@ -63,7 +63,7 @@ ln -s "$WORK/libandroid-shmem/$PREFIX/lib/libandroid-shmem.so" "$WORK/link/liban
     export STRIP="$TC/llvm-strip" OBJCOPY="$TC/llvm-objcopy" OBJDUMP="$TC/llvm-objdump"
     export CPPFLAGS="-DARG_MAX=131072 -DVERSION=\\\"${PROOT_TAG#v}-owlex\\\" -I$WORK/libtalloc/$PREFIX/include -I$WORK/libandroid-shmem/$PREFIX/include"
     # Upstream files lean on headers newer clang no longer assumes.
-    export CFLAGS="-include string.h -Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types"
+    export CFLAGS="-Wno-error=implicit-function-declaration -Wno-error=int-conversion -Wno-error=incompatible-pointer-types"
     export LDFLAGS="-L$WORK/link"
     export PROOT_UNBUNDLE_LOADER=/owlex/unused
     make -j"$(nproc)" PROOT_WITH_LIBANDROID_SHMEM=true proot

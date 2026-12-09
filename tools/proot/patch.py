@@ -65,4 +65,8 @@ edit("cli/proot.h",
      "          .detail = \"\",\n"
      "        },\n"
      "        { .class = \"Extension options\",\n          .arguments = {\n                { .name = \"-p\",")
+# Upstream uses strcmp and memset without the header, which newer clang refuses.
+ash = src / "extension/ashmem_memfd/ashmem_memfd.c"
+if ash.exists() and "#include <string.h>" not in ash.read_text():
+    ash.write_text("#include <string.h>\n" + ash.read_text())
 print("patch.py: isolation extension added")
