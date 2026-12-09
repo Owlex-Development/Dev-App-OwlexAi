@@ -55,6 +55,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
@@ -67,6 +68,8 @@ import com.owlex.ai.linux.Distros
 import com.owlex.ai.linux.LinuxEnv
 import com.owlex.ai.projects.Projects
 import com.owlex.ai.ui.components.Chip
+import com.owlex.ai.ui.components.OwlexDialog
+import com.owlex.ai.ui.components.TextFieldBox
 import com.owlex.ai.ui.components.IconStyle
 import com.owlex.ai.ui.components.RoundIconButton
 import com.owlex.ai.ui.components.SecondaryButton
@@ -238,9 +241,27 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
 
     if (canGoBack) BackHandler { webView?.goBack() }
 
+    var editing by remember { mutableStateOf(false) }
+    var draft by remember { mutableStateOf("") }
+
     fun go() {
         wanted = port ?: wanted
         port?.let { webView?.loadUrl(urlOf(it, address)) }
+    }
+
+    if (editing) {
+        OwlexDialog(
+            title = "Open a page",
+            onDismiss = { editing = false },
+            confirm = "Open",
+            onConfirm = {
+                address = draft.replace(" ", "").let { if (it.startsWith("/")) it else "/$it" }
+                editing = false
+                go()
+            }
+        ) {
+            TextFieldBox(draft, { draft = it }, placeholder = "/path")
+        }
     }
 
     Column(
@@ -253,41 +274,12 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
     ) {
         TopBar(
             title = "Browser",
-            subtitle = env?.label?.let { "$it · isolated" },
+            // The page's address, under the title; tap it to type another path.
+            subtitle = (port ?: wanted)?.let { "localhost:$it$address" } ?: env?.label?.let { "$it · isolated" },
+            onTitleClick = { if (port != null) { draft = address; editing = true } },
             leading = { RoundIconButton(Iconsax.ArrowLeft, "Back", onClick = onBack) },
             trailing = { RoundIconButton(Iconsax.Refresh, "Reload", { scope.launch { refreshPorts() }; webView?.reload() }) }
         )
-
-        // Address: the port, then the path, which can be edited.
-        Row(
-            Modifier
-                .padding(horizontal = OwlexSpace.md)
-                .fillMaxWidth()
-                .height(44.dp)
-                .clip(OwlexRadius.PillShape)
-                .background(OwlexColors.Surface)
-                .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.PillShape)
-                .padding(start = OwlexSpace.md, end = OwlexSpace.xxs),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(Iconsax.Lock, null, Modifier.size(16.dp), tint = OwlexColors.TextSecondary)
-            Spacer(Modifier.width(6.dp))
-            Text(
-                (port ?: wanted)?.let { "localhost:$it" } ?: "localhost",
-                style = OwlexType.Bar, color = OwlexColors.TextSecondary, maxLines = 1
-            )
-            BasicTextField(
-                value = address,
-                onValueChange = { address = it.replace(" ", "") },
-                singleLine = true,
-                textStyle = OwlexType.Bar.copy(color = OwlexColors.TextPrimary),
-                cursorBrush = SolidColor(OwlexColors.Accent),
-                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Go),
-                keyboardActions = KeyboardActions(onGo = { go() }),
-                modifier = Modifier.weight(1f)
-            )
-            RoundIconButton(Iconsax.ArrowRight, "Open", { go() }, size = 36.dp)
-        }
 
         if (ports.size > 1) {
             Row(
@@ -402,6 +394,15 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
                     },
                     onRelease = { if (webView === it) webView = null; it.destroy() },
                     modifier = Modifier.fillMaxSize().clipToBounds()
+                )
+                // A fog at the top and bottom edges, so the page slides under them softly.
+                Box(
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(OwlexSize.EdgeFade)
+                        .background(Brush.verticalGradient(listOf(OwlexColors.Background, OwlexColors.Background.copy(alpha = 0f))))
+                )
+                Box(
+                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(OwlexSize.EdgeFade)
+                        .background(Brush.verticalGradient(listOf(OwlexColors.Background.copy(alpha = 0f), OwlexColors.Background)))
                 )
             }
         }
