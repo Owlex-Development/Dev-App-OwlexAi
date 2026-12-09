@@ -91,7 +91,7 @@ private fun PlainChat(id: String, openDrawer: () -> Unit, plusMenu: List<MenuEnt
         title = saved?.title ?: "New chat",
         subtitle = selectedModel()?.name,
         emptyTitle = greeting(),
-        placeholder = "Chat with Owly",
+        placeholder = "Reply or hold to talk",
         menu = if (saved == null) emptyList() else listOf(
             MenuEntry(Iconsax.Document, "Rename") { renaming = true },
             MenuEntry(Iconsax.Trash, "Delete chat", danger = true) { deleting = true }

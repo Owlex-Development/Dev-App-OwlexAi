@@ -1,5 +1,23 @@
 package com.owlex.ai.ui.screens
 
+import android.app.Activity
+import android.content.ActivityNotFoundException
+import android.content.Intent
+import android.speech.RecognizerIntent
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.isImeVisible
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.movableContentOf
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -188,9 +206,12 @@ private fun EmptyChat(title: String, hasKey: Boolean, onOpenSettings: () -> Unit
 }
 
 /**
- * The white rounded card at the bottom: the message on top; under it the + button, the
- * model and the clay send button (a black stop button while a reply is written).
+ * The input bar, as in the reference. At rest it is one white capsule: +, "Reply or hold to
+ * talk", the mic and a black voice button. Once tapped (or holding text) it opens into a
+ * card: the message on top; under it +, the model pill, the mic and the clay send button.
+ * While a reply is written, a black stop button takes the send button's place.
  */
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun Composer(
     value: String,
@@ -204,65 +225,137 @@ private fun Composer(
     plusMenu: List<MenuEntry>,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     var plusOpen by remember { mutableStateOf(false) }
-    Column(
-        modifier
-            .fillMaxWidth()
-            .softShadow(OwlexRadius.ComposerShape, 8.dp)
-            .clip(OwlexRadius.ComposerShape)
-            .background(OwlexColors.Surface)
-            .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.ComposerShape)
-            .padding(start = OwlexSpace.sm, end = OwlexSpace.sm, top = OwlexSpace.md, bottom = OwlexSpace.sm)
-    ) {
-        Box(Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.xs).heightIn(min = 26.dp)) {
-            if (value.isEmpty()) Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+    var expanded by rememberSaveable { mutableStateOf(value.isNotEmpty()) }
+    val focus = remember { FocusRequester() }
+    val imeVisible = WindowInsets.isImeVisible
+    var imeWasVisible by remember { mutableStateOf(false) }
+    // Closes back into the capsule when the keyboard goes away with nothing written.
+    LaunchedEffect(imeVisible) {
+        if (imeWasVisible && !imeVisible && value.isEmpty()) expanded = false
+        imeWasVisible = imeVisible
+    }
+    LaunchedEffect(expanded) { if (expanded) runCatching { focus.requestFocus() } }
+
+    // Speech to text with the phone's own recognizer: the mic writes what was said into the
+    // message; the black voice button sends it at once.
+    var sendSpoken by remember { mutableStateOf(false) }
+    val speech = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+        val text = result.data?.getStringArrayListExtra(RecognizerIntent.EXTRA_RESULTS)?.firstOrNull()?.trim()
+        if (result.resultCode == Activity.RESULT_OK && !text.isNullOrEmpty()) {
+            val joined = if (value.isBlank()) text else value.trimEnd() + " " + text
+            onValueChange(joined)
+            if (sendSpoken) onSend() else expanded = true
+        }
+    }
+    fun listen(send: Boolean) {
+        sendSpoken = send
+        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
+            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
+            .putExtra(RecognizerIntent.EXTRA_PROMPT, "Speak to Owly")
+        try {
+            speech.launch(intent)
+        } catch (e: ActivityNotFoundException) {
+            Toast.makeText(context, "No speech recognizer on this phone", Toast.LENGTH_SHORT).show()
+        }
+    }
+
+    val field = remember {
+        movableContentOf { modifier: Modifier, value: String, onValueChange: (String) -> Unit ->
             BasicTextField(
                 value = value,
                 onValueChange = onValueChange,
                 textStyle = OwlexType.Bar.copy(color = OwlexColors.TextPrimary),
                 cursorBrush = SolidColor(OwlexColors.Accent),
                 maxLines = 7,
-                modifier = Modifier.fillMaxWidth()
+                modifier = modifier
+                    .focusRequester(focus)
+                    .onFocusChanged { if (it.isFocused) expanded = true }
             )
         }
-        Spacer(Modifier.height(OwlexSpace.sm))
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box {
-                RoundIconButton(Iconsax.Add, "More", { plusOpen = true }, style = IconStyle.Filled, size = OwlexSize.ComposerAction)
-                OwlexMenu(plusOpen, { plusOpen = false }, plusMenu)
+    }
+
+    @Composable
+    fun Plus() = Box {
+        RoundIconButton(Iconsax.Add, "More", { plusOpen = true }, style = IconStyle.Filled, size = OwlexSize.ComposerAction)
+        OwlexMenu(plusOpen, { plusOpen = false }, plusMenu)
+    }
+
+    @Composable
+    fun Mic() = RoundIconButton(Iconsax.Microphone, "Dictate", { listen(send = false) }, style = IconStyle.Filled, size = OwlexSize.ComposerAction, tint = OwlexColors.IconMuted)
+
+    /** Stop while busy, send once there is text, otherwise the black voice button. */
+    @Composable
+    fun Action() {
+        when {
+            busy -> CircleAction(Iconsax.StopBold, "Stop", OwlexColors.Primary, OwlexColors.OnPrimary, onStop)
+            value.isNotBlank() -> CircleAction(Iconsax.ArrowUp, "Send", OwlexColors.Accent, OwlexColors.OnAccent, onSend)
+            else -> CircleAction(Iconsax.Sound, "Talk", OwlexColors.Primary, OwlexColors.OnPrimary) { listen(send = true) }
+        }
+    }
+
+    val shape = if (expanded) OwlexRadius.ComposerShape else OwlexRadius.PillShape
+    Column(
+        modifier
+            .fillMaxWidth()
+            .softShadow(shape, 8.dp)
+            .clip(shape)
+            .background(OwlexColors.Surface)
+            .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+            .animateContentSize()
+            .padding(OwlexSpace.xs)
+    ) {
+        if (expanded) {
+            Box(Modifier.fillMaxWidth().padding(start = OwlexSpace.md, end = OwlexSpace.md, top = OwlexSpace.md, bottom = OwlexSpace.sm).heightIn(min = 26.dp)) {
+                if (value.isEmpty()) Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                field(Modifier.fillMaxWidth(), value, onValueChange)
             }
-            Spacer(Modifier.width(OwlexSpace.xs))
-            Row(
-                Modifier
-                    .height(OwlexSize.ModelPill)
-                    .clip(OwlexRadius.PillShape)
-                    .clickable(onClick = onPickModel)
-                    .padding(horizontal = OwlexSpace.sm),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(modelName, style = OwlexType.CardTitle, color = OwlexColors.TextSecondary, maxLines = 1)
-                Spacer(Modifier.width(4.dp))
-                Icon(Iconsax.ChevronDown, null, Modifier.size(16.dp), tint = OwlexColors.TextSecondary)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Plus()
+                Spacer(Modifier.width(OwlexSpace.xs))
+                Row(
+                    Modifier
+                        .height(OwlexSize.ComposerAction)
+                        .clip(OwlexRadius.PillShape)
+                        .background(OwlexColors.Fill)
+                        .clickable(onClick = onPickModel)
+                        .padding(horizontal = OwlexSpace.md),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Text(modelName, style = OwlexType.Bar, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Spacer(Modifier.weight(1f))
+                Mic()
+                Spacer(Modifier.width(OwlexSpace.xs))
+                Action()
             }
-            Spacer(Modifier.weight(1f))
-            if (busy) {
-                Box(
-                    Modifier.size(OwlexSize.SendButton).clip(CircleShape).background(OwlexColors.Primary).clickable(onClick = onStop),
-                    contentAlignment = Alignment.Center
-                ) { Icon(Iconsax.StopBold, "Stop", Modifier.size(18.dp), tint = OwlexColors.OnPrimary) }
-            } else {
-                val ready = value.isNotBlank()
+        } else {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Plus()
                 Box(
                     Modifier
-                        .size(OwlexSize.SendButton)
-                        .clip(CircleShape)
-                        .background(if (ready) OwlexColors.Accent else OwlexColors.Accent.copy(alpha = 0.35f))
-                        .clickable(enabled = ready, onClick = onSend),
-                    contentAlignment = Alignment.Center
-                ) { Icon(Iconsax.ArrowUp, "Send", Modifier.size(20.dp), tint = OwlexColors.OnAccent) }
+                        .weight(1f)
+                        .clickable(interactionSource = null, indication = null) { expanded = true }
+                        .padding(horizontal = OwlexSpace.sm)
+                ) {
+                    Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                Mic()
+                Spacer(Modifier.width(OwlexSpace.xs))
+                Action()
             }
         }
     }
+}
+
+/** A round button filled with [container]: send, stop or talk. */
+@Composable
+private fun CircleAction(icon: ImageVector, description: String, container: Color, tint: Color, onClick: () -> Unit) {
+    Box(
+        Modifier.size(OwlexSize.SendButton).clip(CircleShape).background(container).clickable(onClick = onClick),
+        contentAlignment = Alignment.Center
+    ) { Icon(icon, description, Modifier.size(20.dp), tint = tint) }
 }
 
 /** One line about a model, from its id. */
