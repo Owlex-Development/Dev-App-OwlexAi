@@ -326,7 +326,7 @@ object LinuxEnv {
         withContext(Dispatchers.IO) {
             val d = selectedDistro() ?: error("No Linux is installed. Install one from Apps → Linux.")
             AppLog.i(TAG, "Model runs in ${d.id}: ${command.take(200)}")
-            val process = ProcessBuilder(prootArgs(d, listOf(shellOf(d), "-lc", command), term = "dumb"))
+            val process = ProcessBuilder(prootArgs(d, listOf(shellOf(d), "-c", command), term = "dumb"))
                 .redirectErrorStream(true)
                 .also { it.environment().putAll(hostEnv()) }
                 .start()
@@ -351,7 +351,9 @@ object LinuxEnv {
             val cut = if (text.length > maxChars) "… (first part cut)\n" + text.takeLast(maxChars) else text
             val code = if (finished) process.exitValue() else -1
             AppLog.i(TAG, "Command finished: exit $code, ${text.length} chars${if (!finished) ", timed out" else ""}")
-            CommandResult(code, clean(cut), !finished)
+            // proot's own notices are not the command's output.
+            val shown = clean(cut).lines().filterNot { it.startsWith("proot warning:") || it.startsWith("proot info:") }.joinToString("\n")
+            CommandResult(code, shown, !finished)
         }
 
     private val escapes = Regex("""\u001B\[[0-?]*[ -/]*[@-~]|\u001B\][^\u0007\u001B]*(\u0007|\u001B\\)|\u001B[()][A-Za-z0-9]|\u001B[=>]""")

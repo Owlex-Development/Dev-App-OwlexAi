@@ -160,6 +160,13 @@ private fun Termux(distro: com.owlex.ai.linux.Distro, onOpenLinux: () -> Unit, o
     var fontPx by remember { mutableIntStateOf(with(density) { 12.dp.toPx() }.roundToInt().let { it - it % 2 }) }
 
     if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(distro)
+    // Another Linux was picked: go to one of its sessions, or start one.
+    LaunchedEffect(distro.id) {
+        if (TerminalSessions.currentEntry()?.distro?.id != distro.id) {
+            val existing = TerminalSessions.sessions.indexOfFirst { it.distro.id == distro.id }
+            if (existing >= 0) TerminalSessions.select(existing) else TerminalSessions.create(distro)
+        }
+    }
     val entry = TerminalSessions.currentEntry()
 
     fun showKeyboard() {
