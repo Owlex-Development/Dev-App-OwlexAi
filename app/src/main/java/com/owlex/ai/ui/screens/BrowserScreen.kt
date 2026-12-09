@@ -339,6 +339,12 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
                 AndroidView(
                     factory = { ctx ->
                         WebView(ctx).apply {
+                            // Fills its box: with Compose's default wrap-content size the page
+                            // measures the viewport wrong, so 100vh layouts end up off screen.
+                            layoutParams = android.view.ViewGroup.LayoutParams(
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT,
+                                android.view.ViewGroup.LayoutParams.MATCH_PARENT
+                            )
                             setBackgroundColor(android.graphics.Color.WHITE)
                             settings.apply {
                                 javaScriptEnabled = true
@@ -351,6 +357,8 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
                                 javaScriptCanOpenWindowsAutomatically = false
                                 cacheMode = WebSettings.LOAD_NO_CACHE
                                 saveFormData = false
+                                useWideViewPort = true
+                                loadWithOverviewMode = false
                             }
                             CookieManager.getInstance().setAcceptThirdPartyCookies(this, false)
                             webViewClient = object : WebViewClient() {
