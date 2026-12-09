@@ -44,6 +44,8 @@ object Screenshots {
     private var started = false
     @Volatile private var requests: List<String> = emptyList()
     @Volatile private var lastErrorShot = 0L
+    /** Requests being answered: not taken again before their line is removed. */
+    private val answering = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     /** The screen on show, as the app names it. */
     @Volatile
@@ -76,7 +78,7 @@ object Screenshots {
         if (name == screen) return
         screen = name
         AppLog.i("UI", "Screen: $name")
-        requests.firstOrNull { it.equals(name, ignoreCase = true) }?.let { line ->
+        requests.firstOrNull { it.equals(name, ignoreCase = true) && answering.add(it.lowercase()) }?.let { line ->
             // Lets the screen draw first.
             main.postDelayed({ capture("asked for $name", line) }, 1_500)
         }
@@ -95,16 +97,19 @@ object Screenshots {
         val lines = LogUploader.read(requestPath)?.first.orEmpty()
             .lines().map { it.trim() }.filter { it.isNotEmpty() && !it.startsWith("#") }
         requests = lines
-        lines.firstOrNull { it.equals("now", true) || it.equals(screen, true) }?.let { line ->
+        lines.firstOrNull { (it.equals("now", true) || it.equals(screen, true)) && answering.add(it.lowercase()) }?.let { line ->
             main.post { capture(if (line.equals("now", true)) "asked for now" else "asked for $line", line) }
         }
     }
 
     /** Takes the picture of what is on screen and uploads it; [request] is the line it answers. */
     private fun capture(reason: String, request: String?) {
-        val a = activity?.get() ?: return
-        val view = a.window?.decorView ?: return
-        if (view.width <= 0 || view.height <= 0) return
+        val a = activity?.get()
+        val view = a?.window?.decorView
+        if (a == null || view == null || view.width <= 0 || view.height <= 0) {
+            request?.let { answering.remove(it.lowercase()) }
+            return
+        }
         val full = Bitmap.createBitmap(view.width, view.height, Bitmap.Config.ARGB_8888)
         val shown = screen
         try {
@@ -112,16 +117,22 @@ object Screenshots {
                 if (result != PixelCopy.SUCCESS) {
                     AppLog.w(TAG, "Could not take a picture of $shown: PixelCopy $result")
                     full.recycle()
+                    request?.let { answering.remove(it.lowercase()) }
                     return@request
                 }
                 scope.launch { upload(full, shown, reason, request) }
             }, main)
         } catch (e: Exception) {
             AppLog.w(TAG, "Could not take a picture of $shown: ${e.message}")
+            request?.let { answering.remove(it.lowercase()) }
         }
     }
 
-    private suspend fun upload(full: Bitmap, shown: String, reason: String, request: String?) = lock.withLock {
+    private suspend fun upload(full: Bitmap, shown: String, reason: String, request: String?) {
+        try { uploadLocked(full, shown, reason, request) } finally { request?.let { answering.remove(it.lowercase()) } }
+    }
+
+    private suspend fun uploadLocked(full: Bitmap, shown: String, reason: String, request: String?) = lock.withLock {
         val scaled = if (full.width > WIDTH) {
             Bitmap.createScaledBitmap(full, WIDTH, full.height * WIDTH / full.width, true).also { full.recycle() }
         } else full
