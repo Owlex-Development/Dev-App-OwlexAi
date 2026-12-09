@@ -207,24 +207,38 @@ object LinuxEnv {
      */
     fun copyRootfs(from: File, to: File, onProgress: (Int) -> Unit = {}) {
         var count = 0
-        fun copy(src: File, dst: File) {
+        var skipped = 0
+        // /dev, /proc and /sys come from the phone through binds when the Linux runs: what
+        // sits in those folders on disk is only placeholders, some of them unreadable.
+        val runtime = setOf("dev", "proc", "sys").map { File(from, it).path }
+        fun copy(src: File, dst: File, inRuntime: Boolean) {
             val link = readLink(src)
             when {
                 link != null -> Os.symlink(link, dst.path)
                 src.isDirectory -> {
                     dst.mkdirs()
-                    src.listFiles()?.forEach { copy(it, File(dst, it.name)) }
+                    val runtimeDir = inRuntime || src.path in runtime
+                    src.listFiles()?.forEach { copy(it, File(dst, it.name), runtimeDir) }
                     runCatching { Os.chmod(dst.path, (Os.stat(src.path).st_mode and 0x1FF) or 0x1C0) }
                 }
+                inRuntime -> skipped++
                 src.isFile -> {
-                    src.inputStream().use { input -> dst.outputStream().use { input.copyTo(it, 65536) } }
-                    runCatching { Os.chmod(dst.path, (Os.stat(src.path).st_mode and 0x1FF) or 0x180) }
+                    if (!src.canRead()) runCatching { Os.chmod(src.path, (Os.stat(src.path).st_mode and 0x1FF) or 0x100) }
+                    try {
+                        src.inputStream().use { input -> dst.outputStream().use { input.copyTo(it, 65536) } }
+                        runCatching { Os.chmod(dst.path, (Os.stat(src.path).st_mode and 0x1FF) or 0x180) }
+                    } catch (e: java.io.IOException) {
+                        // One file the app cannot read must not stop the whole copy.
+                        if (dst.exists() || runCatching { dst.createNewFile() }.getOrDefault(false)) skipped++ else throw e
+                        AppLog.w(TAG, "Could not copy ${src.path.removePrefix(from.path)}: ${e.message}")
+                    }
                 }
             }
             if (++count % 200 == 0) onProgress(count)
         }
         deleteTree(to)
-        copy(from, to)
+        copy(from, to, false)
+        if (skipped > 0) AppLog.i(TAG, "Copied ${from.name}: $count files, $skipped placeholders or unreadable files left empty")
         onProgress(count)
     }
 
