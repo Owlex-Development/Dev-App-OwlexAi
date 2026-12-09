@@ -65,6 +65,7 @@ import com.owlex.ai.Settings
 import com.owlex.ai.llm.ChatController
 import com.owlex.ai.llm.Chats
 import com.owlex.ai.llm.Gemini
+import com.owlex.ai.llm.Quota
 import com.owlex.ai.ui.components.Badge
 import com.owlex.ai.ui.components.GroupCard
 import com.owlex.ai.ui.components.IconStyle
@@ -420,17 +421,16 @@ private fun ModelSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
                         if (i > 0) RowDivider()
                         ListRow(
                             m.name,
-                            subtitle = describe(m),
+                            subtitle = describe(m) + " · ${Quota.limitsOf(m.id).rpm} a minute",
                             onClick = {
                                 Chats.modelId = m.id
                                 Settings.setChatModel(context, m.id)
                                 onDismiss()
                             }
                         ) {
-                            if (i == 0) {
-                                Badge("Free")
-                                Spacer(Modifier.width(OwlexSpace.xs))
-                            }
+                            val limits = Quota.limitsOf(m.id)
+                            Badge("${Quota.usedToday(m.id)}/${limits.rpd} today")
+                            Spacer(Modifier.width(OwlexSpace.xs))
                             Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
                                 if (m.id == selected?.id) Icon(Iconsax.TickCircleBold, "Selected", Modifier.size(22.dp), tint = OwlexColors.Check)
                             }
@@ -439,7 +439,7 @@ private fun ModelSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
                 }
                 Spacer(Modifier.height(OwlexSpace.sm))
                 Text(
-                    "Free models from your Google AI key. Models with no free use are hidden.",
+                    "Free models from your Google AI key. OwlexAi keeps each one under its free limits, waiting a little when needed; the day starts again at midnight in California.",
                     Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md),
                     style = OwlexType.Hint, color = OwlexColors.TextTertiary, textAlign = TextAlign.Center
                 )

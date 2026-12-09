@@ -89,15 +89,27 @@ class ChatController(
         reply(model)
     }
 
-    private fun history(): List<Turn> =
-        listOf(Turn("system", systemPrompt())) +
-            messages.filter { !it.note && !it.streaming }.map {
-                when {
-                    it.tool -> Turn("user", "Output of your command:\n" + it.text)
-                    it.fromUser -> Turn("user", it.text)
-                    else -> Turn("assistant", it.text)
-                }
+    /**
+     * What the model is sent: the system prompt, then the newest turns that fit in
+     * [HISTORY_CHARS], so a long chat does not use up the free tokens per minute.
+     */
+    private fun history(): List<Turn> {
+        val turns = messages.filter { !it.note && !it.streaming }.map {
+            when {
+                it.tool -> Turn("user", "Output of your command:\n" + it.text)
+                it.fromUser -> Turn("user", it.text)
+                else -> Turn("assistant", it.text)
             }
+        }
+        var size = 0
+        var from = turns.size
+        while (from > 0 && size + turns[from - 1].text.length <= HISTORY_CHARS) size += turns[--from].text.length
+        // Start at a message of the user's, so the model sees a whole exchange.
+        while (from < turns.size - 1 && turns[from].role != "user") from++
+        val kept = turns.subList(from.coerceAtMost(maxOf(turns.size - 1, 0)), turns.size)
+        val note = if (from > 0) listOf(Turn("user", "(Older messages of this chat were left out to save space.)")) else emptyList()
+        return listOf(Turn("system", systemPrompt())) + note + kept
+    }
 
     private fun reply(model: Gemini.Model?) {
         if (model == null) {
@@ -152,7 +164,7 @@ class ChatController(
                         text = "", command = script, distro = linux!!.distro.name, cwd = LinuxEnv.modelCwd(linux.key)
                     )
                     val result = runCatching {
-                        LinuxEnv.run(linux, script) { partial ->
+                        LinuxEnv.run(linux, script, idleSeconds = idleFor(script)) { partial ->
                             // Live output in the command's box while it runs.
                             scope.launch { update(toolId) { if (it.streaming) it.copy(output = partial.takeLast(4000)) else it } }
                         }
@@ -221,7 +233,9 @@ class ChatController(
     private companion object {
         const val TAG = "Chat"
         /** Commands the model may run for one message before it has to answer. */
-        const val MAX_COMMANDS = 12
+        const val MAX_COMMANDS = 20
+        /** About 15K tokens of chat sent with each request. */
+        const val HISTORY_CHARS = 48_000
         /** A command for Linux: a fenced block marked run. */
         val RUN_BLOCK = Regex("```run[ \\t]*\\n([\\s\\S]*?)\\n?```")
     }
@@ -239,6 +253,12 @@ internal fun forModel(output: String, maxChars: Int = 2500): String {
     return "$head\n… (${lines.size} lines in all; middle left out)\n$tail"
 }
 
+/** Installs, downloads and builds can stay silent for minutes (apt reading its lists). */
+private val SLOW = Regex("""\b(apt|apt-get|aptitude|dpkg|apk|pip3?|npm|npx|yarn|pnpm|cargo|rustup|gem|go|make|cmake|gcc|g\+\+|wget|git|unzip|tar|pgrep|wait|sleep)\b""")
+
+/** Seconds of silence before a command is stopped. */
+internal fun idleFor(script: String): Long = if (SLOW.containsMatchIn(script)) 300 else 60
+
 /** Tells the model about the project's Linux. */
 internal fun linuxPrompt(env: LinuxEnv.Env): String {
     val d = env.distro
@@ -250,12 +270,18 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
         "Use it freely whenever it helps: install packages, write and run code, check facts, work with files. " +
         "Do not invent outputs. It is one shell, like a terminal: cd, variables and background programs " +
         "carry over to the next command; it starts in /root. Commands are not interactive (use -y flags). " +
-        "A command that prints nothing for 60 seconds is stopped (installs may take longer while they print), so start servers and other long programs " +
+        "A command that prints nothing for 60 seconds is stopped (installs, downloads and builds get 5 minutes), so run " +
+        "package installs in the foreground (never with &) and wait for them to finish; start servers and other programs that never end " +
         "in the background with their output in a file, e.g. `nohup python3 app.py > app.log 2>&1 &`, " +
         "then check them with curl before saying they work (the app also tells you if the program exited). Never use interactive programs (nano, vi, " +
         "less, top, tail -f, python without a script): they hang. Install Python packages with the " +
         "package manager (e.g. apk add py3-flask) or inside a venv. If a command fails, read the error and " +
-        "change the approach instead of repeating it. Write files with cat and a heredoc:\n" +
+        "change the approach instead of repeating it. If apt says it cannot get the lock or dpkg was interrupted, run " +
+        "`rm -f /var/lib/dpkg/lock* /var/lib/apt/lists/lock /var/cache/apt/archives/lock; dpkg --configure -a` and try again. " +
+        "Keep going until the task is really done and checked; do not stop halfway or ask the user to run commands you can run. " +
+        "When you finish, tell the user in a few lines what you did, where the files are and how to use it. " +
+        "Each command costs one request of a small daily free allowance, so combine steps into one command where you can. " +
+        "Write files with cat and a heredoc:\n" +
         "```run\ncat > hello.py <<'EOF'\nprint('hi')\nEOF\n```" +
         (if (Gemini.key() != null) "\nGEMINI_API_KEY is set in this Linux: programs you write can call Google's Gemini API " +
             "(https://generativelanguage.googleapis.com, header x-goog-api-key, or the google-genai Python package). " +

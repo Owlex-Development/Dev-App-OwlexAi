@@ -47,6 +47,7 @@ object Gemini {
 
     fun init(context: Context) {
         app = context.applicationContext
+        Quota.init(app)
         if (key() == null) return
         _models.value = Settings.geminiModels(app)?.let(::parseCached) ?: DEFAULTS
         scope.launch { runCatching { refresh() } }
@@ -127,7 +128,7 @@ object Gemini {
         }
 
     /** Google's servers are overloaded or failed for a moment: worth trying again. */
-    class Busy(message: String) : Exception(message)
+    open class Busy(message: String) : Exception(message)
 
     /** Waits before each new try when Google is busy. */
     private val RETRY_SECONDS = listOf(3, 6, 12)
@@ -214,9 +215,14 @@ object Gemini {
         // each time, before giving up.
         var attempt = 0
         var ok: HttpURLConnection? = null
+        val payload = body.toString()
+        // About 3 characters a token (fewer for Arabic): the real count replaces it afterwards.
+        val estimate = payload.length / 3 + 2000
+        var ticket = 0L
         while (ok == null) {
+            ticket = Quota.acquire(modelId, estimate, onWait)
             val problem: Exception = try {
-                val conn = open("models/$modelId:streamGenerateContent?alt=sse", key, body.toString())
+                val conn = open("models/$modelId:streamGenerateContent?alt=sse", key, payload)
                 if (conn.responseCode == 200) { ok = conn; continue }
                 failure(conn, modelId).also { conn.disconnect() }
             } catch (e: java.io.IOException) {
@@ -237,12 +243,14 @@ object Gemini {
         val text = StringBuilder()
         var firstAt = 0L
         var stopped = false
+        var usedTokens = 0
         try {
             c.inputStream.bufferedReader().useLines { lines ->
                 for (line in lines) {
                     currentCoroutineContext().ensureActive()
                     if (!line.startsWith("data:")) continue
                     val chunk = runCatching { JSONObject(line.removePrefix("data:").trim()) }.getOrNull() ?: continue
+                    chunk.optJSONObject("usageMetadata")?.optInt("totalTokenCount")?.takeIf { it > 0 }?.let { usedTokens = it }
                     val parts = chunk.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: continue
                     for (i in 0 until parts.length()) {
                         val part = parts.getJSONObject(i)
@@ -260,10 +268,12 @@ object Gemini {
         } finally {
             c.disconnect()
         }
+        if (usedTokens > 0) Quota.record(modelId, ticket, usedTokens)
         val ended = System.currentTimeMillis()
         val line = String.format(
-            Locale.US, "%d characters · started in %.1f s · %.1f s in all",
-            text.length, ((if (firstAt > 0) firstAt else ended) - started) / 1000.0, (ended - started) / 1000.0
+            Locale.US, "%d characters · %d tokens · started in %.1f s · %.1f s in all · %d/%d today",
+            text.length, usedTokens, ((if (firstAt > 0) firstAt else ended) - started) / 1000.0, (ended - started) / 1000.0,
+            Quota.usedToday(modelId), Quota.limitsOf(modelId).rpd
         )
         AppLog.i(TAG, "Reply from $modelId: $line${if (stopped) ", stopped at a command" else ""}")
         line
