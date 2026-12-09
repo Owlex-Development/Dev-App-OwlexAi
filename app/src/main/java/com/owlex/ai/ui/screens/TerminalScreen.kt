@@ -111,7 +111,10 @@ fun TerminalScreen(onBack: () -> Unit, onOpenLinux: () -> Unit, env: LinuxEnv.En
             .navigationBarsPadding()
             .imePadding()
     ) {
-        TerminalContent(onOpenLinux, onExit = onBack, env = env)
+        // The plain system font here, not the app's Comic.
+        androidx.compose.material3.ProvideTextStyle(androidx.compose.ui.text.TextStyle(fontFamily = FontFamily.SansSerif)) {
+            TerminalContent(onOpenLinux, onExit = onBack, env = env)
+        }
     }
 }
 
@@ -158,7 +161,7 @@ private fun Termux(env: LinuxEnv.Env, onOpenLinux: () -> Unit, onExit: (() -> Un
     var alt by remember { mutableStateOf(false) }
     var titles by remember { mutableIntStateOf(0) } // bumped when a title changes
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
-    var fontPx by remember { mutableIntStateOf(with(density) { 12.dp.toPx() }.roundToInt().let { it - it % 2 }) }
+    var fontPx by remember { mutableIntStateOf(with(density) { 10.dp.toPx() }.roundToInt().let { it - it % 2 }) }
 
     if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(env)
     // Another Linux or project: go to one of its sessions, or start one.
@@ -354,7 +357,7 @@ private fun Termux(env: LinuxEnv.Env, onOpenLinux: () -> Unit, onExit: (() -> Un
                     },
                     // Termux keeps the text off the screen edges; a little more here so no
                     // letter touches a rounded corner.
-                    modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 8.dp, end = 8.dp, top = 6.dp, bottom = 2.dp)
+                    modifier = Modifier.weight(1f).fillMaxWidth().padding(start = 14.dp, end = 14.dp, top = 12.dp, bottom = 4.dp)
                 )
                 ExtraKeys(
                     ctrl = ctrl,

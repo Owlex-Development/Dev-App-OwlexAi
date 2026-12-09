@@ -33,6 +33,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.owlex.ai.linux.LinuxEnv
 import com.owlex.ai.llm.Chats
 import com.owlex.ai.projects.Projects
 import com.owlex.ai.ui.components.IconStyle
@@ -49,7 +50,7 @@ import com.owlex.ai.ui.theme.OwlexType
 import com.owlex.ai.update.UpdateManager
 
 /** Where the drawer can take the user. */
-enum class Place { Projects, Linux, Terminal, Settings, Log }
+enum class Place { Projects, Linux, Terminal, Settings }
 
 /**
  * The side drawer: the wordmark and search, the apps (Chats, Projects, Linux, Terminal,
@@ -68,6 +69,8 @@ fun DrawerContent(
 ) {
     val chats by Chats.list.collectAsState()
     val projects by Projects.list.collectAsState()
+    val terms by LinuxEnv.modelTerms.collectAsState()
+    val modelBusy = terms.values.any { it.running }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
 
@@ -107,9 +110,8 @@ fun DrawerContent(
                 item { DrawerRow(Iconsax.MessageText, "Chats", current.startsWith("c:")) { onNewChat() } }
                 item { DrawerRow(Iconsax.Folder, "Projects", false) { onOpen(Place.Projects) } }
                 item { DrawerRow(Iconsax.Driver, "Linux", false) { onOpen(Place.Linux) } }
-                item { DrawerRow(Iconsax.Terminal, "Terminal", false) { onOpen(Place.Terminal) } }
+                item { DrawerRow(Iconsax.Terminal, "Terminal", false, busy = modelBusy) { onOpen(Place.Terminal) } }
                 item { DrawerRow(Iconsax.Setting, "Settings", false) { onOpen(Place.Settings) } }
-                item { DrawerRow(Iconsax.Document, "Log", false) { onOpen(Place.Log) } }
                 when (updateState) {
                     is UpdateManager.State.Ready -> item {
                         DrawerRow(Iconsax.Import, "Install ${updateState.info.versionName}", false, tint = OwlexColors.Accent, onClick = onInstallUpdate)
@@ -171,7 +173,7 @@ fun DrawerContent(
 
 /** A pill row of the drawer: icon and bold label; grey when it is where the user is. */
 @Composable
-private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint: Color = OwlexColors.Icon, onClick: () -> Unit) {
+private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint: Color = OwlexColors.Icon, busy: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -185,6 +187,12 @@ private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint:
         Icon(icon, null, Modifier.size(OwlexSize.DrawerIcon), tint = tint)
         Spacer(Modifier.width(OwlexSpace.sm))
         Text(label, style = OwlexType.Row, color = if (tint == OwlexColors.Icon) OwlexColors.TextPrimary else tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (busy) {
+            Spacer(Modifier.width(OwlexSpace.sm))
+            BlinkingDot()
+            Spacer(Modifier.width(6.dp))
+            Text("Owly", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
+        }
     }
 }
 

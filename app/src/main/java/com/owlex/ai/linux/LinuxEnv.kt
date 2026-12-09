@@ -368,6 +368,25 @@ object LinuxEnv {
     }
 
     /** Result of a command run for the chat model; [cwd] is the folder it ended in. */
+    /**
+     * What the model did in one Linux, as a terminal shows it: the commands it ran with their
+     * output ([history]), and the one running now ([command], [live]) or null.
+     */
+    data class ModelTerm(val env: Env, val history: String = "", val command: String? = null, val cwd: String = "/root", val live: String = "") {
+        val running: Boolean get() = command != null
+    }
+
+    private val _modelTerms = MutableStateFlow<Map<String, ModelTerm>>(emptyMap())
+    /** The model's terminal in each Linux it used since the app started. */
+    val modelTerms: StateFlow<Map<String, ModelTerm>> = _modelTerms.asStateFlow()
+
+    private fun updateTerm(env: Env, change: (ModelTerm) -> ModelTerm) =
+        _modelTerms.update { it + (env.key to change(it[env.key] ?: ModelTerm(env))) }
+
+    /** "~/app" for /root/app. */
+    fun shortCwd(cwd: String): String =
+        if (cwd == "/root") "~" else if (cwd.startsWith("/root/")) "~/" + cwd.removePrefix("/root/") else cwd
+
     data class CommandResult(val exitCode: Int, val output: String, val timedOut: Boolean, val cwd: String = "/root")
 
     /**
@@ -502,7 +521,11 @@ object LinuxEnv {
         withContext(Dispatchers.IO) {
             if (!env.rootfs.isDirectory) error("This project's Linux is missing.")
             AppLog.i(TAG, "Model runs in ${env.key}: ${command.take(200)}")
-            synchronized(lockOf(env.key)) {
+            val startCwd = modelCwd(env.key)
+            updateTerm(env) { it.copy(command = command, cwd = startCwd, live = "") }
+            var finalText = ""
+            var finalCode: Int? = null
+            try { synchronized(lockOf(env.key)) {
                 var shell = synchronized(shellLocks) { modelShells[env.key] }
                 if (shell == null || !shell.alive) {
                     shell?.stop()
@@ -527,7 +550,11 @@ object LinuxEnv {
                 val startedAt = System.currentTimeMillis()
                 var (raw, tail) = shell.await(
                     marker, startedAt + maxSeconds * 1000, idleSeconds * 1000,
-                    onOutput?.let { out -> { text: String -> out(clean(text).lines().filterNot { it.startsWith("proot ") }.joinToString("\n")) } }
+                    { text: String ->
+                        val shownSoFar = clean(text).lines().filterNot { it.startsWith("proot ") }.joinToString("\n")
+                        updateTerm(env) { it.copy(live = shownSoFar.takeLast(20_000)) }
+                        onOutput?.invoke(shownSoFar)
+                    }
                 )
                 val ranFor = (System.currentTimeMillis() - startedAt) / 1000
                 val timedOut = tail == null && shell.alive
@@ -568,7 +595,14 @@ object LinuxEnv {
                 val shown = clean(cut).lines()
                     .filterNot { it.startsWith("proot warning:") || it.startsWith("proot info:") }
                     .joinToString("\n").trim('\n')
+                finalText = shown
+                finalCode = code
                 CommandResult(code, shown, timedOut, if (tail != null) shell.cwd else "/root")
+            } } finally {
+                val prompt = "root@${env.distro.id}:${shortCwd(startCwd)}# "
+                val block = prompt + command.trimEnd() + "\n" + finalText.ifEmpty { "" }.let { if (it.isEmpty()) "" else it + "\n" } +
+                    (if (finalCode != null && finalCode != 0) "[exit code $finalCode]\n" else if (finalCode == null) "[stopped]\n" else "")
+                updateTerm(env) { it.copy(history = (it.history + block).takeLast(60_000), command = null, live = "", cwd = modelCwd(env.key)) }
             }
         }
 
