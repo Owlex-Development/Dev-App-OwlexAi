@@ -388,13 +388,42 @@ object LinuxEnv {
         )
     }
 
+    private val groupsKnown = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * Names the app's Android groups in [env]'s /etc/group, so `groups` and the shell's
+     * start do not print "cannot find name for group ID".
+     */
+    private fun knowGroups(env: Env) {
+        if (!groupsKnown.add(env.key)) return
+        runCatching {
+            val ids = File("/proc/self/status").readLines().firstOrNull { it.startsWith("Groups:") }
+                ?.substringAfter(':')?.trim()?.split(Regex("\\s+"))?.mapNotNull { it.toIntOrNull() }.orEmpty() +
+                Os.getgid()
+            val file = File(env.rootfs, "etc/group")
+            if (!file.exists()) return
+            val text = file.readText()
+            val known = text.lines().mapNotNull { it.split(':').getOrNull(2)?.toIntOrNull() }.toSet()
+            val missing = ids.distinct().filter { it !in known }
+            if (missing.isNotEmpty()) {
+                file.appendText((if (text.endsWith("\n") || text.isEmpty()) "" else "\n") +
+                    missing.joinToString("") { "aid_$it:x:$it:root\n" })
+            }
+        }.onFailure { AppLog.w(TAG, "Could not name the app's groups in ${env.key}: ${it.message}") }
+    }
+
     /** proot's arguments to run [command] (argv) inside [env], as root, in /root. */
     fun prootArgs(env: Env, command: List<String>, term: String = "xterm-256color"): List<String> {
         val rootfs = env.rootfs.path
         // Only the devices programs need: not the whole /dev, which holds the phone's own
         // (binder, sockets of Android's services).
-        val binds = mutableListOf(
-            "/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx", "/dev/pts",
+        knowGroups(env)
+        // A device the app cannot open (on some phones /dev/full) is left out: proot would warn.
+        val devices = listOf("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx", "/dev/pts")
+            .filter { File(it).canRead() }
+        val binds = mutableListOf<String>()
+        binds += devices
+        binds += listOf(
             "/proc", "/sys",
             "/proc/self/fd:/dev/fd", "/proc/self/fd/0:/dev/stdin", "/proc/self/fd/1:/dev/stdout", "/proc/self/fd/2:/dev/stderr",
             "$rootfs/tmp:/dev/shm"

@@ -161,7 +161,7 @@ private fun Termux(env: LinuxEnv.Env, onOpenLinux: () -> Unit, onExit: (() -> Un
     var alt by remember { mutableStateOf(false) }
     var titles by remember { mutableIntStateOf(0) } // bumped when a title changes
     var terminalView by remember { mutableStateOf<TerminalView?>(null) }
-    var fontPx by remember { mutableIntStateOf(with(density) { 10.dp.toPx() }.roundToInt().let { it - it % 2 }) }
+    var fontPx by remember { mutableIntStateOf(with(density) { 11.sp.toPx() }.roundToInt().let { it - it % 2 }) }
 
     if (TerminalSessions.sessions.isEmpty()) TerminalSessions.create(env)
     // Another Linux or project: go to one of its sessions, or start one.
@@ -340,7 +340,8 @@ private fun Termux(env: LinuxEnv.Env, onOpenLinux: () -> Unit, onExit: (() -> Un
                         TerminalView(ctx, null).apply {
                             setTerminalViewClient(viewClient)
                             setTextSize(fontPx)
-                            setTypeface(Typeface.MONOSPACE)
+                            // The same plain font as Owly's terminal; each letter still keeps its column.
+                            setTypeface(Typeface.SANS_SERIF)
                             isFocusable = true
                             isFocusableInTouchMode = true
                             keepScreenOn = true
