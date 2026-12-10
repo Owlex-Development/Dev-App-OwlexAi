@@ -37,6 +37,13 @@ public final class TerminalRenderer {
 
     private final float[] asciiMeasures = new float[127];
 
+    /**
+     * OwlexAi: true for a font whose letters differ in width (the plain system font). Its
+     * letters are then drawn at their own width, centred in their column, instead of being
+     * stretched or squeezed to the column's width.
+     */
+    final boolean mProportional;
+
     public TerminalRenderer(int textSize, Typeface typeface) {
         mTextSize = textSize;
         mTypeface = typeface;
@@ -48,12 +55,20 @@ public final class TerminalRenderer {
         mFontLineSpacing = (int) Math.ceil(mTextPaint.getFontSpacing());
         mFontAscent = (int) Math.ceil(mTextPaint.ascent());
         mFontLineSpacingAndAscent = mFontLineSpacing + mFontAscent;
-        mFontWidth = mTextPaint.measureText("X");
-
         StringBuilder sb = new StringBuilder(" ");
         for (int i = 0; i < asciiMeasures.length; i++) {
             sb.setCharAt(0, (char) i);
             asciiMeasures[i] = mTextPaint.measureText(sb, 0, 1);
+        }
+        mProportional = Math.abs(asciiMeasures['i'] - asciiMeasures['m']) > 0.5f;
+        if (mProportional) {
+            // A column as wide as an average letter, so text keeps its usual spacing.
+            float sum = 0;
+            int n = 0;
+            for (int i = 33; i < 127; i++) { sum += asciiMeasures[i]; n++; }
+            mFontWidth = (float) Math.ceil(sum / n);
+        } else {
+            mFontWidth = mTextPaint.measureText("X");
         }
     }
 
@@ -132,7 +147,7 @@ public final class TerminalRenderer {
                 // If this is detected, we draw this code point scaled to match what wcwidth() expects.
                 final float measuredCodePointWidth = (codePoint < asciiMeasures.length) ? asciiMeasures[codePoint] : mTextPaint.measureText(line,
                     currentCharIndex, charsForCodePoint);
-                final boolean fontWidthMismatch = Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
+                final boolean fontWidthMismatch = !mProportional && Math.abs(measuredCodePointWidth / mFontWidth - codePointWcWidth) > 0.01;
 
                 if (style != lastRunStyle || insideCursor != lastRunInsideCursor || insideSelection != lastRunInsideSelection || fontWidthMismatch || lastRunFontWidthMismatch) {
                     if (column == 0 || column == lastRunStartColumn) {
@@ -214,7 +229,7 @@ public final class TerminalRenderer {
 
         mes = mes / mFontWidth;
         boolean savedMatrix = false;
-        if (Math.abs(mes - runWidthColumns) > 0.01) {
+        if (!mProportional && Math.abs(mes - runWidthColumns) > 0.01) {
             canvas.save();
             canvas.scale(runWidthColumns / mes, 1.f);
             left *= mes / runWidthColumns;
@@ -256,7 +271,25 @@ public final class TerminalRenderer {
             mTextPaint.setColor(foreColor);
 
             // The text alignment is the default Paint.Align.LEFT.
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            if (mProportional) {
+                // Each letter at its own width, centred in its column(s).
+                float x = left;
+                int i = startCharIndex;
+                final int end = startCharIndex + runWidthChars;
+                while (i < end) {
+                    int count = Character.isHighSurrogate(text[i]) && i + 1 < end ? 2 : 1;
+                    int codePoint = count == 2 ? Character.toCodePoint(text[i], text[i + 1]) : text[i];
+                    // Combining marks that follow stay with their letter.
+                    int j = i + count;
+                    while (j < end && WcWidth.width(text, j) <= 0) j += Character.isHighSurrogate(text[j]) && j + 1 < end ? 2 : 1;
+                    int columnsWide = Math.max(WcWidth.width(codePoint), 1);
+                    float glyph = mTextPaint.measureText(text, i, j - i);
+                    float cell = columnsWide * mFontWidth;
+                    canvas.drawText(text, i, j - i, x + (cell - glyph) / 2f, y - mFontLineSpacingAndAscent, mTextPaint);
+                    x += cell;
+                    i = j;
+                }
+            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
                 canvas.drawTextRun(text, startCharIndex, runWidthChars, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, false, mTextPaint);
             } else {
                 canvas.drawText(text, startCharIndex, runWidthChars, left, y - mFontLineSpacingAndAscent, mTextPaint);
