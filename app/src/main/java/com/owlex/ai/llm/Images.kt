@@ -45,6 +45,7 @@ object Images {
             } ?: when {
                 "wide" in v || "landscape" in v || "16:9" in v -> { w = 1344; h = 768 }
                 "tall" in v || "portrait" in v || "9:16" in v -> { w = 768; h = 1344 }
+                else -> {}
             }
             lines = lines.drop(1)
         }
