@@ -522,4 +522,119 @@ object Iconsax {
             p("m17.29 4.14-.07 3.79c-.01.52.32 1.21.74 1.52l2.48 1.88c1.59 1.2 1.33 2.67-.57 3.27l-3.23 1.01c-.54.17-1.11.76-1.25 1.31l-.77 2.94c-.61 2.32-2.13 2.55-3.39.51l-1.76-2.85c-.32-.52-1.08-.91-1.68-.88l-3.34.17c-2.39.12-3.07-1.26-1.51-3.08l1.98-2.3c.37-.43.54-1.23.37-1.77L4.28 6.43c-.59-1.9.47-2.95 2.36-2.33l2.95.97c.5.16 1.25.05 1.67-.26l3.08-2.22c1.66-1.2 2.99-.5 2.95 1.55ZM21.91 22l-3.03-3.03", stroke = true, round = true)
         )
     }
+
+    /** iconsax linear `music` */
+    val Music: ImageVector by lazy {
+        icon(
+            "Music",
+            p("M6.28 22a3.12 3.12 0 1 0 0-6.24 3.12 3.12 0 0 0 0 6.24Z", stroke = true, round = true),
+            p("M20.84 16.8V4.6c0-2.6-1.63-2.96-3.28-2.51l-6.24 1.7C10.18 4.1 9.4 5 9.4 6.3v12.57", stroke = true, round = true),
+            p("M17.72 19.92a3.12 3.12 0 1 0 0-6.24 3.12 3.12 0 0 0 0 6.24ZM9.4 9.52 20.84 6.4", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `video-play` */
+    val VideoPlay: ImageVector by lazy {
+        icon(
+            "VideoPlay",
+            p("M22 15V9c0-5-2-7-7-7H9C4 2 2 4 2 9v6c0 5 2 7 7 7h6c5 0 7-2 7-7ZM2.52 7.11h18.96M8.52 2.11v4.86M15.48 2.11v4.41", stroke = true, round = true),
+            p("M9.75 14.45v-1.2c0-1.54 1.09-2.17 2.42-1.4l1.04.6 1.04.6c1.33.77 1.33 2.03 0 2.8l-1.04.6-1.04.6c-1.33.77-2.42.14-2.42-1.4v-1.2 0Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `box` */
+    val Box: ImageVector by lazy {
+        icon(
+            "Box",
+            p("M3.17 7.44 12 12.55l8.77-5.08M12 21.61v-9.07", stroke = true, round = true),
+            p("M9.93 2.48 4.59 5.45c-1.21.67-2.2 2.35-2.2 3.73v5.65c0 1.38.99 3.06 2.2 3.73l5.34 2.97c1.14.63 3.01.63 4.15 0l5.34-2.97c1.21-.67 2.2-2.35 2.2-3.73V9.18c0-1.38-.99-3.06-2.2-3.73l-5.34-2.97c-1.15-.64-3.01-.64-4.15 0Z", stroke = true, round = true),
+            p("M17 13.24V9.58L7.51 4.1", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `document-code` */
+    val DocumentCode: ImageVector by lazy {
+        icon(
+            "DocumentCode",
+            p("M21 7v10c0 3-1.5 5-5 5H8c-3.5 0-5-2-5-5V7c0-3 1.5-5 5-5h8c3.5 0 5 2 5 5Z", stroke = true, round = true),
+            p("M14.5 4.5v2c0 1.1.9 2 2 2h2M10 13l-2 2 2 2M14 13l2 2-2 2", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `edit-2` */
+    val Edit: ImageVector by lazy {
+        icon(
+            "Edit",
+            p("m13.26 3.6-8.21 8.69c-.31.33-.61.98-.67 1.43l-.37 3.24c-.13 1.17.71 1.97 1.87 1.77l3.22-.55c.45-.08 1.08-.41 1.39-.75l8.21-8.69c1.42-1.5 2.06-3.21-.15-5.3-2.2-2.07-3.87-1.34-5.29.16Z", stroke = true, round = true),
+            p("M11.89 5.05a6.126 6.126 0 0 0 5.45 5.15M3 22h18", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `share` */
+    val Share: ImageVector by lazy {
+        icon(
+            "Share",
+            p("M16.96 6.17c2 1.39 3.38 3.6 3.66 6.15M3.49 12.37a8.601 8.601 0 0 1 3.6-6.15M8.19 20.94c1.16.59 2.48.92 3.87.92 1.34 0 2.6-.3 3.73-.85M12.06 7.7a2.78 2.78 0 1 0 0-5.56 2.78 2.78 0 0 0 0 5.56ZM4.83 19.92a2.78 2.78 0 1 0 0-5.56 2.78 2.78 0 0 0 0 5.56ZM19.17 19.92a2.78 2.78 0 1 0 0-5.56 2.78 2.78 0 0 0 0 5.56Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `folder-add` */
+    val FolderAdd: ImageVector by lazy {
+        icon(
+            "FolderAdd",
+            p("M12.06 16.5v-5M14.5 14h-5", stroke = true, round = true),
+            p("M22 11v6c0 4-1 5-5 5H7c-4 0-5-1-5-5V7c0-4 1-5 5-5h1.5c1.5 0 1.83.44 2.4 1.2l1.5 2c.38.5.6.8 1.6.8h3c4 0 5 1 5 5Z", stroke = true)
+        )
+    }
+
+    /** iconsax linear `note-add` */
+    val NoteAdd: ImageVector by lazy {
+        icon(
+            "NoteAdd",
+            p("M9.56 18v-5M12 15.5H7M8 2v3M16 2v3M15.81 3.42c3.34.12 5.03 1.35 5.13 6.05l.13 6.17c.08 4.12-.87 6.19-5.87 6.3l-6 .12c-5 .1-6.04-1.94-6.12-6.05l-.14-6.18c-.1-4.7 1.55-6 4.87-6.25l8-.16Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `image` */
+    val ImageIcon: ImageVector by lazy {
+        icon(
+            "ImageIcon",
+            p("m21.68 16.96-3.13-7.31c-1.06-2.48-3.01-2.58-4.32-.22l-1.89 3.41c-.96 1.73-2.75 1.88-3.99.33l-.22-.28c-1.29-1.62-3.11-1.42-4.04.43l-1.72 3.45C1.16 19.17 2.91 22 5.59 22h12.76c2.6 0 4.35-2.65 3.33-5.04ZM6.97 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `text-block` */
+    val TextBlock: ImageVector by lazy {
+        icon(
+            "TextBlock",
+            p("M9 22h6c5 0 7-2 7-7V9c0-5-2-7-7-7H9C4 2 2 4 2 9v6c0 5 2 7 7 7Z", stroke = true, round = true),
+            p("M7 8.89c3.15-1.57 6.85-1.57 10 0M12 16.3V7.93", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `sort` */
+    val Sort: ImageVector by lazy {
+        icon(
+            "Sort",
+            p("M3 7h18M6 12h12M10 17h4", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `link-2` */
+    val Link: ImageVector by lazy {
+        icon(
+            "Link",
+            p("M13.5 12c0 3.18-2.57 5.75-5.75 5.75S2 15.18 2 12s2.57-5.75 5.75-5.75", stroke = true, round = true),
+            p("M10 12c0-3.31 2.69-6 6-6s6 2.69 6 6-2.69 6-6 6", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `folder-open` */
+    val FolderOpen: ImageVector by lazy {
+        icon(
+            "FolderOpen",
+            p("m21.67 14.3-.4 5c-.15 1.53-.27 2.7-2.98 2.7H5.71C3 22 2.88 20.83 2.73 19.3l-.4-5c-.08-.83.18-1.6.65-2.19l.02-.02C3.55 11.42 4.38 11 5.31 11h13.38c.93 0 1.75.42 2.29 1.07.01.01.02.02.02.03.49.59.76 1.36.67 2.2Z", stroke = true),
+            p("M3.5 11.43V6.28c0-3.4.85-4.25 4.25-4.25h1.27c1.27 0 1.56.38 2.04 1.02l1.27 1.7c.32.42.51.68 1.36.68h2.55c3.4 0 4.25.85 4.25 4.25v1.79M9.43 17h5.14", stroke = true, round = true)
+        )
+    }
 }

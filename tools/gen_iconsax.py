@@ -66,6 +66,19 @@ ICONS = [
     ("Trash", "Linear", "trash"),
     ("ColorSwatch", "Linear", "color-swatch"),
     ("MagicStar", "Linear", "magic-star"),
+    ("Music", "Linear", "music"),
+    ("VideoPlay", "Linear", "video-play"),
+    ("Box", "Linear", "box"),
+    ("DocumentCode", "Linear", "document-code"),
+    ("Edit", "Linear", "edit-2"),
+    ("Share", "Linear", "share"),
+    ("FolderAdd", "Linear", "folder-add"),
+    ("NoteAdd", "Linear", "note-add"),
+    ("ImageIcon", "Linear", "image"),
+    ("TextBlock", "Linear", "text-block"),
+    ("Sort", "Linear", "sort"),
+    ("Link", "Linear", "link-2"),
+    ("FolderOpen", "Linear", "folder-open"),
 ]
 
 ATTR = re.compile(r'([\w-]+)="([^"]*)"')

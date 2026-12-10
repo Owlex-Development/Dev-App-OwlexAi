@@ -141,7 +141,7 @@ private fun fetchLocal(request: WebResourceRequest, allowed: (Uri) -> Boolean): 
 
 /** The Linux a browser belongs to: the project's own, or with no project the Linux in use. */
 @Composable
-private fun envFor(key: String?): LinuxEnv.Env? {
+internal fun envFor(key: String?): LinuxEnv.Env? {
     val projects by Projects.list.collectAsState()
     val states by Projects.states.collectAsState()
     val selected by LinuxEnv.selected.collectAsState()

@@ -273,6 +273,12 @@ object LinuxEnv {
         return if (current.isEmpty()) root else File(root, current)
     }
 
+    /** The phone's file for [path] inside [env]'s Linux, links followed inside it. */
+    fun hostFile(env: Env, path: String, followLast: Boolean = true): File = resolve(env.rootfs, path, followLast)
+
+    /** Where a link points, or null if [file] is not a link. */
+    fun linkTarget(file: File): String? = readLink(file)
+
     private fun readLink(file: File): String? = runCatching {
         if (OsConstants.S_ISLNK(Os.lstat(file.path).st_mode)) Os.readlink(file.path) else null
     }.getOrNull()
