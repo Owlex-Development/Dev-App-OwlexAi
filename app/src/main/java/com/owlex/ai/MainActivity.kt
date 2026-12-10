@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import com.owlex.ai.llm.Chats
+import com.owlex.ai.ui.screens.ConnectorsScreen
 import com.owlex.ai.ui.screens.BrowserScreen
 import com.owlex.ai.ui.screens.FilesScreen
 import com.owlex.ai.ui.screens.IdeScreen
