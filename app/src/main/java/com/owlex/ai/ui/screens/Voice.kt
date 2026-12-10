@@ -1,14 +1,9 @@
 package com.owlex.ai.ui.screens
 
 import android.content.Context
-import android.content.Intent
 import android.media.MediaPlayer
 import android.media.MediaRecorder
 import android.os.Build
-import android.os.Bundle
-import android.speech.RecognitionListener
-import android.speech.RecognizerIntent
-import android.speech.SpeechRecognizer
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import androidx.compose.animation.core.RepeatMode
@@ -72,6 +67,20 @@ import com.owlex.ai.ui.theme.OwlexType
 import com.owlex.ai.ui.theme.softShadow
 import kotlinx.coroutines.delay
 import java.io.File
+import kotlin.random.Random
+import kotlin.math.sin
+import kotlin.math.PI
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.Dispatchers
+import com.owlex.ai.llm.Attachments
+import androidx.compose.ui.graphics.Path
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.animation.core.LinearEasing
+import android.widget.Toast
+import android.view.textclassifier.TextLanguage
+import android.view.textclassifier.TextClassificationManager
 import java.util.Locale
 
 private const val TAG = "Voice"
@@ -274,127 +283,159 @@ private fun speakable(text: String): String = text
     .replace(Regex("\\s+"), " ")
     .trim()
 
-private fun localeOf(text: String): Locale =
-    if (text.any { it in '؀'..'ۿ' }) Locale("ar") else Locale.getDefault()
+/** The language a reply is written in, so it is read out in that language. */
+private suspend fun languageOf(context: Context, text: String): Locale = withContext(Dispatchers.Default) {
+    if (Build.VERSION.SDK_INT >= 29) {
+        runCatching {
+            val classifier = context.getSystemService(TextClassificationManager::class.java).textClassifier
+            val found = classifier.detectLanguage(TextLanguage.Request.Builder(text.take(600)).build())
+            if (found.localeHypothesisCount > 0 && found.getConfidenceScore(found.getLocale(0)) > 0.5f)
+                return@withContext Locale.forLanguageTag(found.getLocale(0).toLanguageTag())
+        }
+    }
+    // By the letters it is written with.
+    when {
+        text.any { it in '؀'..'ۿ' } -> Locale("ar")
+        text.any { it in 'Ѐ'..'ӿ' } -> Locale("ru")
+        text.any { it in '֐'..'׿' } -> Locale("he")
+        text.any { it in '぀'..'ヿ' } -> Locale.JAPANESE
+        text.any { it in '가'..'힯' } -> Locale.KOREAN
+        text.any { it in '一'..'鿿' } -> Locale.CHINESE
+        text.any { it in 'ऀ'..'ॿ' } -> Locale("hi")
+        else -> Locale.getDefault()
+    }
+}
+
+private enum class LivePhase { Listening, Thinking, Speaking, Paused }
 
 /**
- * Talking with Owly, as in the reference: the page fades to blue at the bottom, with a
- * big round mic that swells with the voice, a speaker button (Owly reads its answers
- * aloud, or not) and a black x to leave. It listens, sends what was said once you stop
- * speaking, reads the answer, and listens again. Tapping the mic pauses or resumes.
+ * Talking with Owly, as in the reference: the page fades to blue at the bottom, a wave
+ * that moves with the voice, a big round mic that swells with it, a speaker button (Owly
+ * reads its answers aloud, or not) and a black x to leave.
+ *
+ * It records, and when you stop speaking sends the recording as a voice message: Gemini
+ * writes it down in whatever language it is spoken in, Owly answers, the answer is read
+ * out in its own language, and it listens again. Tapping the mic pauses or resumes.
  */
 @Composable
 fun LiveVoice(chat: ChatController, model: Gemini.Model?, onClose: () -> Unit) {
     val context = LocalContext.current
-    var listening by remember { mutableStateOf(false) }
+    val recorder = remember { VoiceRecorder(context) }
+    var phase by remember { mutableStateOf(LivePhase.Listening) }
     var paused by remember { mutableStateOf(false) }
-    var speaking by remember { mutableStateOf(false) }
     var speakerOn by remember { mutableStateOf(true) }
     var level by remember { mutableFloatStateOf(0f) }
-    var heard by remember { mutableStateOf("") }
-    var waitingForReply by remember { mutableStateOf(false) }
-
-    val recognizer = remember {
-        if (SpeechRecognizer.isRecognitionAvailable(context)) SpeechRecognizer.createSpeechRecognizer(context) else null
-    }
+    var speaking by remember { mutableStateOf(false) }
     val tts = remember { arrayOfNulls<TextToSpeech>(1) }
     var ttsReady by remember { mutableStateOf(false) }
 
-    fun listen() {
-        val r = recognizer ?: return
-        if (paused || chat.busy || speaking) return
-        val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH)
-            .putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)
-            .putExtra(RecognizerIntent.EXTRA_PARTIAL_RESULTS, true)
-        runCatching { r.startListening(intent); listening = true }
-            .onFailure { AppLog.w(TAG, "Could not listen: ${it.message}") }
-    }
-
     DisposableEffect(Unit) {
-        recognizer?.setRecognitionListener(object : RecognitionListener {
-            override fun onReadyForSpeech(params: Bundle?) { listening = true }
-            override fun onBeginningOfSpeech() {}
-            override fun onRmsChanged(rmsdB: Float) { level = ((rmsdB + 2f) / 12f).coerceIn(0f, 1f) }
-            override fun onBufferReceived(buffer: ByteArray?) {}
-            override fun onEndOfSpeech() { listening = false; level = 0f }
-            override fun onPartialResults(partialResults: Bundle?) {
-                partialResults?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.let { heard = it }
-            }
-            override fun onEvent(eventType: Int, params: Bundle?) {}
-            override fun onError(error: Int) {
-                listening = false
-                level = 0f
-                // Nothing heard: listen again, unless paused or busy.
-                if (error == SpeechRecognizer.ERROR_NO_MATCH || error == SpeechRecognizer.ERROR_SPEECH_TIMEOUT) listen()
-                else AppLog.w(TAG, "Speech recognizer error $error")
-            }
-            override fun onResults(results: Bundle?) {
-                listening = false
-                level = 0f
-                val text = results?.getStringArrayList(SpeechRecognizer.RESULTS_RECOGNITION)?.firstOrNull()?.trim().orEmpty()
-                heard = ""
-                if (text.isEmpty()) { listen(); return }
-                waitingForReply = true
-                chat.send(text, model, voice = true)
-            }
-        })
         tts[0] = TextToSpeech(context) { status -> ttsReady = status == TextToSpeech.SUCCESS }.apply {
             setOnUtteranceProgressListener(object : UtteranceProgressListener() {
                 override fun onStart(utteranceId: String?) { speaking = true }
-                override fun onDone(utteranceId: String?) { speaking = false }
+                override fun onDone(utteranceId: String?) { speaking = false; level = 0f }
                 @Deprecated("Deprecated in Java")
-                override fun onError(utteranceId: String?) { speaking = false }
+                override fun onError(utteranceId: String?) { speaking = false; level = 0f }
+                // Each word gives the wave a push, so it moves with what is said.
+                override fun onRangeStart(utteranceId: String?, start: Int, end: Int, frame: Int) {
+                    level = (0.45f + Random.nextFloat() * 0.5f).coerceAtMost(1f)
+                }
             })
         }
         AppLog.i(TAG, "Live voice opened")
         onDispose {
-            recognizer?.destroy()
+            recorder.release()
+            recorder.file?.delete()
             tts[0]?.stop()
             tts[0]?.shutdown()
             AppLog.i(TAG, "Live voice closed")
         }
     }
 
-    // Starts listening, and again after each answer has been read out.
-    LaunchedEffect(chat.busy, speaking, paused) {
-        if (chat.busy || speaking || paused) {
-            if (paused || speaking) runCatching { recognizer?.cancel() }.also { listening = false }
+    // Listen, send, wait for the answer, read it out, and again.
+    LaunchedEffect(paused) {
+        if (paused) {
+            recorder.release()
+            recorder.file?.delete()
+            tts[0]?.stop()
+            speaking = false
+            level = 0f
+            phase = LivePhase.Paused
             return@LaunchedEffect
         }
-        if (waitingForReply) {
-            waitingForReply = false
+        while (isActive) {
+            snapshotFlow { chat.busy || speaking }.first { !it }
+            val file = Attachments.newVoiceFile()
+            if (!recorder.start(file)) {
+                Toast.makeText(context, "Could not use the microphone", Toast.LENGTH_SHORT).show()
+                paused = true
+                return@LaunchedEffect
+            }
+            phase = LivePhase.Listening
+            val began = System.currentTimeMillis()
+            var spokeAt = 0L
+            var loudAt = 0L
+            var loudTime = 0L
+            var noise = 0.15f
+            while (true) {
+                delay(60)
+                val l = recorder.level()
+                val now = System.currentTimeMillis()
+                // What counts as speech is measured against the room's own noise.
+                val loud = l > maxOf(0.3f, noise + 0.18f)
+                if (loud) {
+                    if (spokeAt == 0L) spokeAt = now
+                    loudAt = now
+                    loudTime += 60
+                } else noise = noise * 0.95f + l * 0.05f
+                level = l
+                if (spokeAt != 0L && now - loudAt > 1300) break          // finished speaking
+                if (spokeAt == 0L && now - began > 15_000) break          // nothing said: start over
+                if (now - began > 90_000) break                            // a long one: send it
+            }
+            level = 0f
+            val recorded = recorder.stop()
+            if (recorded == null || loudTime < 300) { recorded?.delete(); file.delete(); continue }
+            phase = LivePhase.Thinking
+            val before = chat.messages.size
+            chat.sendVoice(Attachments.voice(recorded), model)
+            // Wait for the whole answer (commands included) to be done.
+            snapshotFlow { Triple(chat.busy, chat.messages.size, chat.messages.lastOrNull()) }
+                .first { (busy, size, last) -> !busy && size > before + 1 && last != null && !last.fromUser && !last.streaming }
+            delay(250)
+            snapshotFlow { chat.busy }.first { !it }
             val reply = chat.messages.lastOrNull { !it.fromUser && !it.tool && !it.note }?.text?.let(::speakable).orEmpty()
             val engine = tts[0]
             if (speakerOn && ttsReady && engine != null && reply.isNotEmpty()) {
-                engine.language = localeOf(reply)
+                val language = languageOf(context, reply)
+                engine.language = if (engine.isLanguageAvailable(language) >= TextToSpeech.LANG_AVAILABLE) language else Locale.getDefault()
+                AppLog.i(TAG, "Reading the answer aloud in ${engine.language}")
+                phase = LivePhase.Speaking
                 speaking = true
                 engine.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "reply")
-                return@LaunchedEffect
+                snapshotFlow { speaking }.first { !it }
             }
         }
-        delay(300)
-        listen()
     }
 
-    // A soft pulse while Owly thinks or speaks; the voice's own level while listening.
-    val pulse by rememberInfiniteTransition(label = "pulse").animateFloat(
-        0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "pulse"
+    val swell by animateFloatAsState(
+        if (phase == LivePhase.Paused) 0f else level, spring(stiffness = 300f), label = "swell"
     )
-    val target = when {
-        listening -> level
-        speaking -> 0.25f + 0.35f * pulse
-        chat.busy -> 0.1f * pulse
-        else -> 0f
-    }
-    val swell by animateFloatAsState(target, spring(stiffness = 400f), label = "swell")
+    val drift by rememberInfiniteTransition(label = "wave").animateFloat(
+        0f, (2 * PI).toFloat(), infiniteRepeatable(tween(3200, easing = LinearEasing)), label = "drift"
+    )
+    val thinking by rememberInfiniteTransition(label = "thinking").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(900), RepeatMode.Reverse), label = "thinking"
+    )
+    val energy = if (phase == LivePhase.Thinking) 0.12f * thinking else swell
 
     Box(Modifier.fillMaxSize()) {
-        Box(
+        BlueWave(
+            energy, drift,
             Modifier
                 .fillMaxWidth()
-                .height(380.dp)
+                .height(400.dp)
                 .align(Alignment.BottomCenter)
-                .background(Brush.verticalGradient(listOf(Color(0x00B9CDEA), Color(0xCCB2C8E8), Color(0xFF94B4DE))))
                 // Taps here do not reach the chat underneath.
                 .clickable(interactionSource = null, indication = null) {}
         )
@@ -402,10 +443,17 @@ fun LiveVoice(chat: ChatController, model: Gemini.Model?, onClose: () -> Unit) {
             Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(bottom = OwlexSpace.lg),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            if (heard.isNotEmpty()) {
-                Text(heard, Modifier.padding(horizontal = OwlexSpace.xl), style = OwlexType.Body, color = Color(0xFF26364D), maxLines = 2)
-                Spacer(Modifier.height(OwlexSpace.md))
-            }
+            Text(
+                when (phase) {
+                    LivePhase.Listening -> "Listening"
+                    LivePhase.Thinking -> "Owly is thinking"
+                    LivePhase.Speaking -> "Owly is speaking"
+                    LivePhase.Paused -> "Paused · tap to talk"
+                },
+                style = OwlexType.Label,
+                color = Color(0xFF3A4A62)
+            )
+            Spacer(Modifier.height(OwlexSpace.md))
             Box(
                 Modifier
                     .size(76.dp)
@@ -432,7 +480,7 @@ fun LiveVoice(chat: ChatController, model: Gemini.Model?, onClose: () -> Unit) {
                         .background(Color.White.copy(alpha = 0.6f))
                         .clickable {
                             speakerOn = !speakerOn
-                            if (!speakerOn) { tts[0]?.stop(); speaking = false }
+                            if (!speakerOn) { tts[0]?.stop(); speaking = false; level = 0f }
                         }
                         .semantics { contentDescription = if (speakerOn) "Do not read answers aloud" else "Read answers aloud" },
                     contentAlignment = Alignment.Center
@@ -452,6 +500,42 @@ fun LiveVoice(chat: ChatController, model: Gemini.Model?, onClose: () -> Unit) {
                     Icon(Iconsax.Add, null, Modifier.size(26.dp).rotate45(), tint = Color.White)
                 }
             }
+        }
+    }
+}
+
+/**
+ * The blue at the bottom of live voice: soft waves whose height and swing follow
+ * [energy] (the voice, 0 to 1), drifting sideways with [drift].
+ */
+@Composable
+private fun BlueWave(energy: Float, drift: Float, modifier: Modifier = Modifier) {
+    Canvas(modifier) {
+        val w = size.width
+        val h = size.height
+        val layers = listOf(
+            Triple(0.42f, 1.0f, listOf(Color(0x00C3D5EE), Color(0x99B7CCEA), Color(0xFFA2BEE4))),
+            Triple(0.55f, -1.4f, listOf(Color(0x00A9C2E6), Color(0x8C9DBAE2), Color(0xFF8DAFDC))),
+            Triple(0.68f, 1.9f, listOf(Color(0x0092B2DE), Color(0x6688A9D9), Color(0xCC7FA3D6)))
+        )
+        layers.forEachIndexed { i, (top, speed, colors) ->
+            // Louder: the wave rises and swings more.
+            val base = h * (top - 0.22f * energy)
+            val swing = 8.dp.toPx() + 46.dp.toPx() * energy * (1f - i * 0.2f)
+            val phase = drift * speed + i
+            val path = Path().apply {
+                moveTo(0f, h)
+                var x = 0f
+                while (x <= w + 8f) {
+                    val t = x / w * 2 * PI.toFloat()
+                    val y = base + swing * (0.6f * sin(t * 1.3f + phase) + 0.4f * sin(t * 2.6f - phase * 1.2f))
+                    lineTo(x, y)
+                    x += 8f
+                }
+                lineTo(w, h)
+                close()
+            }
+            drawPath(path, Brush.verticalGradient(colors, startY = base - swing, endY = h))
         }
     }
 }
