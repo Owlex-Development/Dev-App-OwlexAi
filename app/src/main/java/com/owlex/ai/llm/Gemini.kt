@@ -298,6 +298,7 @@ object Gemini {
         }.toString()
         val before = text.length
         var finish = ""
+        var ratings = ""
         // Busy servers and dropped connections are tried again a few times, waiting longer
         // each time, before giving up.
         var attempt = 0
@@ -338,6 +339,10 @@ object Gemini {
                     chunk.optJSONObject("usageMetadata")?.optInt("totalTokenCount")?.takeIf { it > 0 }?.let { tokensNow = it }
                     val candidate = chunk.optJSONArray("candidates")?.optJSONObject(0) ?: continue
                     candidate.optString("finishReason").takeIf { it.isNotEmpty() }?.let { finish = it }
+                    // Why a filter stopped it: kept for the log.
+                    if (candidate.has("safetyRatings") || chunk.has("promptFeedback")) {
+                        ratings = (candidate.optJSONArray("safetyRatings")?.toString().orEmpty() + " " + chunk.optJSONObject("promptFeedback")?.toString().orEmpty()).trim()
+                    }
                     val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: continue
                     for (i in 0 until parts.length()) {
                         val part = parts.getJSONObject(i)
@@ -372,7 +377,10 @@ object Gemini {
         if (!stopped && (finish != "STOP" || cut)) AppLog.w(TAG, "$modelId ended with ${finish.ifEmpty { "no reason" }}${if (cut) ", reply cut off at ${text.length} characters" else ""}")
         val blocked = finish in BLOCKED_REASONS
         // Stopped before saying anything worth keeping: the caller asks again.
-        if (blocked && !stopped && text.length < 40) throw Blocked(finish)
+        if (blocked && !stopped && text.length < 40) {
+            AppLog.w(TAG, "$modelId: $finish after \"${text.toString().take(40)}\"${if (ratings.isNotEmpty()) "; ratings: ${ratings.take(600)}" else ""}")
+            throw Blocked(finish)
+        }
         if (!cut || stopped || piece >= MAX_CONTINUES || text.length == before && piece > 0 || blocked) break
         piece++
         onWait("Continuing the reply…")
