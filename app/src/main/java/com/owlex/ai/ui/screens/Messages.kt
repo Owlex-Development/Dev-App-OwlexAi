@@ -426,7 +426,7 @@ private fun Activity(steps: List<ChatMessage>, running: Boolean, onOpenCode: (()
         // Folded: the file Owly is writing still shows, as it is written.
         if (!open && current != null && !current.tool) {
             val live = remember(current.text) { liveWriteOf(current.text) }
-            if (live != null) LiveFile(live.first, live.second, current.cwd, onOpenCode)
+            if (live != null) LiveFile(current.id, live.first, live.second, current.cwd, onOpenCode)
         }
     }
 }
@@ -461,7 +461,7 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
             if (step.tool) ToolStep(step)
             else {
                 if (said.isNotBlank()) SelectionContainer { MarkdownView(said, color = OwlexColors.TextSecondary) }
-                if (live != null) LiveFile(live.first, live.second, step.cwd, onOpenCode)
+                if (live != null) LiveFile(step.id, live.first, live.second, step.cwd, onOpenCode)
             }
         }
     }
@@ -691,36 +691,48 @@ private fun Working(status: String? = null) {
 
 
 /**
- * A reply's text as it is shown: while it streams, it comes in gradually, a few letters at a
- * time at a pace that keeps up with what has arrived, instead of in jumps. Replies that were
- * already written when they appear show whole.
+ * A reply's text as it is shown. What Google sends is kept by the app as it arrives, and
+ * shown from there at a steady, calm pace that does not follow the jumps of the network:
+ * it starts a moment late, so it has some in hand and does not stop and start, and only
+ * goes a little faster when far behind. Replies already written when they appear show whole.
+ * [pace] is letters a second; files go faster than words.
  */
 @Composable
-private fun smoothText(id: Long, text: String, streaming: Boolean): String {
+private fun smoothText(id: Long, text: String, streaming: Boolean, pace: Float = 38f): String {
     val animate = remember(id) { streaming }
     if (!animate) return text
     var shown by remember(id) { mutableStateOf(Revealed.of(id)) }
     val target by androidx.compose.runtime.rememberUpdatedState(text)
     LaunchedEffect(id) {
+        // A little in hand before the first letter.
+        if (shown == 0) {
+            while (target.isEmpty()) kotlinx.coroutines.delay(30)
+            kotlinx.coroutines.delay(350)
+        }
         var last = 0L
         var carry = 0f
+        var speed = pace
         while (true) {
             androidx.compose.runtime.withFrameNanos { now ->
-                val dt = if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceAtMost(0.1f)
+                val dt = if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceAtMost(0.05f)
                 last = now
                 val left = target.length - shown
                 if (left > 0) {
-                    // About 90 letters a second, faster when far behind, so it never lags long.
-                    val speed = maxOf(90f, left * 3.5f)
+                    // Steady; a gentle push only when much is waiting, eased so it never jerks.
+                    val wanted = pace + maxOf(0f, left - pace * 12f) * 0.35f
+                    speed += (wanted - speed) * minOf(1f, dt * 2f)
                     carry += speed * dt
                     val step = carry.toInt()
                     if (step > 0) { carry -= step; shown = minOf(target.length, shown + step); Revealed.set(id, shown) }
-                } else if (left < 0) shown = target.length
+                } else {
+                    carry = 0f
+                    if (left < 0) shown = target.length
+                }
             }
         }
     }
     return text.take(shown.coerceAtMost(text.length)).let { cut ->
-        // Do not stop in the middle of a word of a surrogate pair.
+        // Do not stop in the middle of a surrogate pair.
         if (cut.isNotEmpty() && cut.last().isHighSurrogate()) cut.dropLast(1) else cut
     }
 }
@@ -734,7 +746,8 @@ private object Revealed {
 
 /** The file Owly is writing, as it is written: its newest lines, and Code to watch it there. */
 @Composable
-private fun LiveFile(path: String, content: String, cwd: String?, onOpenCode: (() -> Unit)?) {
+private fun LiveFile(key: Long, path: String, written: String, cwd: String?, onOpenCode: (() -> Unit)?) {
+    val content = smoothText(key.inv() xor path.hashCode().toLong(), written, true, pace = 260f)
     val colors = if (LocalOwlexPalette.current.isDark) CodeColors.Dark else CodeColors.Light
     val language = path.substringAfterLast('.', "").lowercase().let {
         when (it) { "py" -> "python"; "js" -> "javascript"; "ts" -> "typescript"; "sh" -> "bash"; "kt" -> "kotlin"; "md" -> "markdown"; else -> it }
