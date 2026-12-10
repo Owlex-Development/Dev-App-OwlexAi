@@ -280,7 +280,10 @@ object Mcp {
             val line = "- ${o.fullName} — ${o.tool.description.replace('\n', ' ')}"
             (line.take(perTool) + if (args.isNotEmpty()) " Arguments: ${args.take(perTool)}" else "")
         }
-        return "\n\nConnectors (MCP tools) are on in this chat. To use one, write one fenced block marked mcp holding JSON " +
+        val services = tools.groupBy { it.server.name }.entries.joinToString { (n, t) -> "$n (${t.size} tools)" }
+        return "\n\nConnected services: $services. When the user asks about one of them (their repositories, pages, issues, " +
+            "searches…), use its tools to get the real answer instead of answering from memory or explaining in general. " +
+            "To use a tool, write one fenced block marked mcp holding JSON " +
             "with the tool's full name and its arguments, then stop and wait:\n" +
             "```mcp\n{\"tool\": \"${tools.first().fullName}\", \"arguments\": {}}\n```\n" +
             "The app runs it and sends you the result; then continue. One block at a time. Use them when they help " +

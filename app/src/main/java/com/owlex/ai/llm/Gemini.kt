@@ -163,8 +163,12 @@ object Gemini {
     /** Google's servers are overloaded or failed for a moment: worth trying again. */
     open class Busy(message: String) : Exception(message)
 
+    /** Google's safety filter stopped the reply at its start ([reason]: PROHIBITED_CONTENT, SAFETY…). */
+    class Blocked(val reason: String) : Exception("Google stopped this reply ($reason)")
+
     /** Waits before each new try when Google is busy. */
     private val RETRY_SECONDS = listOf(3, 6, 12)
+    private val BLOCKED_REASONS = setOf("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "IMAGE_SAFETY")
     /** How many times a reply cut off early is asked to go on. */
     private const val MAX_CONTINUES = 3
 
@@ -366,7 +370,10 @@ object Gemini {
         if (tokensNow > 0) { Quota.record(modelId, ticket, tokensNow); usedTokens += tokensNow }
         val cut = !stopped && (finish != "STOP" || text.split("```").size % 2 == 0)
         if (!stopped && (finish != "STOP" || cut)) AppLog.w(TAG, "$modelId ended with ${finish.ifEmpty { "no reason" }}${if (cut) ", reply cut off at ${text.length} characters" else ""}")
-        if (!cut || stopped || piece >= MAX_CONTINUES || text.length == before && piece > 0 || finish == "SAFETY" || finish == "PROHIBITED_CONTENT") break
+        val blocked = finish in BLOCKED_REASONS
+        // Stopped before saying anything worth keeping: the caller asks again.
+        if (blocked && !stopped && text.length < 40) throw Blocked(finish)
+        if (!cut || stopped || piece >= MAX_CONTINUES || text.length == before && piece > 0 || blocked) break
         piece++
         onWait("Continuing the reply…")
         }

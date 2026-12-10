@@ -283,7 +283,14 @@ class ChatController(
                     }
                     var used = model
                     val stats = try {
-                        Gemini.generate(model.id, history(model.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                        try {
+                            Gemini.generate(model.id, history(model.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                        } catch (e: Gemini.Blocked) {
+                            // Google's filter sometimes stops a harmless reply at its first word: once more, a little differently.
+                            AppLog.w(TAG, "$name: ${e.message}; asking once more")
+                            onText("")
+                            Gemini.generate(model.id, history(model.id, toolsPrompt), (Gemini.temperature() + 0.3f).coerceAtMost(1.2f), stopWhen, onText, onWait)
+                        }
                     } catch (e: Gemini.Busy) {
                         // Still busy after the retries: this reply goes to another free model.
                         val other = fallbackFor(model) ?: throw e
@@ -346,6 +353,13 @@ class ChatController(
                         }
                     )
                 }
+            } catch (e: Gemini.Blocked) {
+                AppLog.w(TAG, "$name: blocked twice (${e.reason})")
+                messages.indices.reversed().firstOrNull { messages[it].streaming && !messages[it].tool }?.let { i -> messages[i] = messages[i].copy(text = "") }
+                messages += ChatMessage(
+                    System.nanoTime(), fromUser = false, note = true,
+                    text = "Google's safety filter stopped this reply. Ask again in other words, or try another model."
+                )
             } catch (e: CancellationException) {
                 AppLog.i(TAG, "$name: reply stopped")
             } catch (e: Exception) {
