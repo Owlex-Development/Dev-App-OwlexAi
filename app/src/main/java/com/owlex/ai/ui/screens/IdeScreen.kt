@@ -366,21 +366,26 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
 
     // Owly's chat in this project: while its reply writes a file, that file shows here.
     val projects by com.owlex.ai.projects.Projects.list.collectAsState()
-    val owly = remember(env?.key, projects) {
-        env?.key?.takeIf { it.startsWith("project-") }?.let { k ->
-            projects.firstOrNull { "project-${it.id}" == k }?.let(com.owlex.ai.projects.Projects::chatOf)
-        }
+    // Opened on a project: that project's chat. Otherwise any project's, so a file Owly writes
+    // shows here however Code was opened.
+    val watched = remember(env?.key, projects) {
+        val own = env?.key?.takeIf { it.startsWith("project-") }?.let { k -> projects.filter { "project-${it.id}" == k } }
+        (own ?: projects).mapNotNull { p -> com.owlex.ai.projects.Projects.envOf(p)?.let { it to com.owlex.ai.projects.Projects.chatOf(p) } }
     }
-    val writing by remember(owly) {
+    val writing by remember(watched) {
         androidx.compose.runtime.derivedStateOf {
-            owly?.messages?.lastOrNull()?.takeIf { !it.fromUser && it.streaming }?.let { liveWriteOf(it.text) }
+            watched.firstNotNullOfOrNull { (where, chat) ->
+                chat.messages.lastOrNull()?.takeIf { !it.fromUser && it.streaming }?.let { liveWriteOf(it.text) }?.let { where to it }
+            }
         }
     }
+    var liveEnvKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(writing) {
-        val e = env ?: return@LaunchedEffect
-        val w = writing
-        if (w != null) {
-            val (relative, content) = w
+        val pair = writing
+        if (pair != null) {
+            val e = pair.first
+            liveEnvKey = e.key
+            val (relative, content) = pair.second
             val path = if (relative.startsWith("/")) relative else FileKinds.join(LinuxEnv.modelCwd(e.key), relative.removePrefix("./"))
             var d = liveDoc
             if (d == null || d.path != path) {
@@ -399,7 +404,7 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
             viewingLive = false
             delay(1500)
             treeTick++
-            if (wasViewing) {
+            if (wasViewing && liveEnvKey == env?.key) {
                 val i = docs.indexOfFirst { it.path == d.path }
                 if (i >= 0) active = i else if (withContext(Dispatchers.IO) { d.file.isFile }) open(d.path)
             }

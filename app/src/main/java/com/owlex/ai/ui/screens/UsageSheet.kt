@@ -160,7 +160,7 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                 Box(Modifier.size(40.dp).clip(CircleShape).clickable(onClick = onDismiss), contentAlignment = Alignment.Center) {
                     Icon(Iconsax.Add, "Close", Modifier.size(28.dp).rotate(45f), tint = OwlexColors.TextPrimary)
                 }
-                Text("Usage", Modifier.weight(1f), style = OwlexType.Title, color = OwlexColors.TextPrimary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+                Text("Usage", Modifier.weight(1f), style = OwlexType.TopTitle, color = OwlexColors.TextPrimary, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
                 Box(Modifier.size(40.dp).clip(CircleShape).clickable { refresh++ }, contentAlignment = Alignment.Center) {
                     Icon(Iconsax.Refresh, "Refresh", Modifier.size(24.dp), tint = OwlexColors.TextPrimary)
                 }
@@ -183,8 +183,8 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                         Modifier.fillMaxWidth().clickable { open = !open },
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Text("Context window", Modifier.weight(1f), style = OwlexType.Title.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = OwlexColors.TextPrimary)
-                        Text(percent(used.toFloat() / window), style = OwlexType.Bar, color = OwlexColors.TextSecondary)
+                        Text("Context window", Modifier.weight(1f), style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+                        Text(percent(used.toFloat() / window), style = OwlexType.Hint, color = OwlexColors.TextSecondary)
                         Spacer(Modifier.width(OwlexSpace.sm))
                         Icon(Iconsax.ChevronDown, null, Modifier.size(20.dp).rotate(if (open) 180f else 0f), tint = OwlexColors.TextSecondary)
                     }
@@ -201,7 +201,7 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                         }
                     }
                     Spacer(Modifier.height(OwlexSpace.sm))
-                    Text("${tokensText(used.toLong())} of ${tokensText(window.toLong())} tokens", style = OwlexType.Hint.copy(fontSize = OwlexType.Bar.fontSize), color = OwlexColors.TextSecondary)
+                    Text("${tokensText(used.toLong())} of ${tokensText(window.toLong())} tokens", style = OwlexType.Hint, color = OwlexColors.TextSecondary)
                     AnimatedVisibility(open) {
                         Column {
                             Spacer(Modifier.height(OwlexSpace.md))
@@ -223,13 +223,13 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                                 Modifier.fillMaxWidth().clickable { listOpen = !listOpen }.padding(vertical = OwlexSpace.md),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Text("Messages", style = OwlexType.Title.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal, fontSize = OwlexType.Bar.fontSize), color = OwlexColors.TextPrimary)
+                                Text("Messages", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
                                 Spacer(Modifier.width(OwlexSpace.sm))
                                 Box(Modifier.clip(OwlexRadius.PillShape).background(OwlexColors.Fill).padding(horizontal = 10.dp, vertical = 3.dp)) {
                                     Text(sizes.size.toString(), style = OwlexType.Badge, color = OwlexColors.TextSecondary)
                                 }
                                 Spacer(Modifier.weight(1f))
-                                Text(tokensText(sizes.sumOf { it.tokens }.toLong()), style = OwlexType.Bar, color = OwlexColors.TextSecondary)
+                                Text(tokensText(sizes.sumOf { it.tokens }.toLong()), style = OwlexType.Hint, color = OwlexColors.TextSecondary)
                                 Spacer(Modifier.width(OwlexSpace.sm))
                                 Icon(Iconsax.ChevronDown, null, Modifier.size(20.dp).rotate(if (listOpen) 180f else -90f), tint = OwlexColors.TextSecondary)
                             }
@@ -245,7 +245,7 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                                     Text(
                                         "Show ${sizes.size - 12} more",
                                         Modifier.clickable { all = true }.padding(vertical = OwlexSpace.sm),
-                                        style = OwlexType.Bar, color = Color(0xFF2659A8)
+                                        style = OwlexType.Hint, color = Color(0xFF2659A8)
                                     )
                                 }
                             }
@@ -266,7 +266,7 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                 val reset = remember(refresh / 30) { Quota.resetAt() }
 
                 Spacer(Modifier.height(OwlexSpace.lg))
-                Text(remember(modelId, tick, refresh / 30) { paceText(modelId, name) }, style = OwlexType.Bar.copy(lineHeight = OwlexType.Body.lineHeight), color = OwlexColors.TextPrimary)
+                Text(remember(modelId, tick, refresh / 30) { paceText(modelId, name) }, style = OwlexType.Body, color = OwlexColors.TextPrimary)
 
                 // ---- Today ----
                 Label("Free tier · $name")
@@ -286,7 +286,7 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                 val models = remember(tick, refresh / 5) { Quota.modelsToday() }
                 Card {
                     Row(Modifier.fillMaxWidth().clickable { byModel = !byModel }, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Usage by model", Modifier.weight(1f), style = OwlexType.Title.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = OwlexColors.TextPrimary)
+                        Text("Usage by model", Modifier.weight(1f), style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
                         Icon(Iconsax.ChevronDown, null, Modifier.size(20.dp).rotate(if (byModel) 180f else 0f), tint = OwlexColors.TextSecondary)
                     }
                     AnimatedVisibility(byModel) {
@@ -310,10 +310,10 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                 val hits = remember(tick, refresh / 5) { Quota.hits().reversed() }
                 Card {
                     if (hits.isEmpty()) {
-                        Text("No limits reached", style = OwlexType.Title.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = OwlexColors.TextPrimary)
+                        Text("No limits reached", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
                         Text(
                             "When Google stops or slows a request for a limit, it shows up here with when it was.",
-                            style = OwlexType.Bar.copy(lineHeight = OwlexType.Body.lineHeight), color = OwlexColors.TextSecondary
+                            style = OwlexType.Body, color = OwlexColors.TextSecondary
                         )
                     } else hits.take(8).forEach { h ->
                         Row(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
@@ -333,7 +333,7 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
 
 @Composable
 private fun Label(text: String) {
-    Text(text, Modifier.padding(start = OwlexSpace.lg, top = OwlexSpace.lg, bottom = OwlexSpace.md), style = OwlexType.Bar, color = OwlexColors.TextSecondary)
+    Text(text, Modifier.padding(start = OwlexSpace.lg, top = OwlexSpace.lg, bottom = OwlexSpace.md), style = OwlexType.Hint, color = OwlexColors.TextSecondary)
 }
 
 @Composable
@@ -358,13 +358,13 @@ private fun Bar(share: Float, height: Int = 10) {
 private fun LimitCard(title: String, share: Float, footer: String) {
     Card {
         Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-            Text(title, Modifier.weight(1f), style = OwlexType.Title.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = OwlexColors.TextPrimary)
-            Text(percent(share), style = OwlexType.Bar, color = OwlexColors.TextSecondary)
+            Text(title, Modifier.weight(1f), style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+            Text(percent(share), style = OwlexType.Hint, color = OwlexColors.TextSecondary)
         }
         Spacer(Modifier.height(OwlexSpace.md))
         Bar(share)
         Spacer(Modifier.height(OwlexSpace.md))
-        Text(footer, style = OwlexType.Bar, color = OwlexColors.TextSecondary)
+        Text(footer, style = OwlexType.Hint, color = OwlexColors.TextSecondary)
     }
 }
 
@@ -373,10 +373,10 @@ private fun PartRow(color: Color, label: String, tokens: Long, share: String) {
     Row(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
         Box(Modifier.size(10.dp).clip(CircleShape).background(color))
         Spacer(Modifier.width(OwlexSpace.sm))
-        Text(label, Modifier.weight(1f), style = OwlexType.Bar, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        Text(tokensText(tokens), style = OwlexType.Bar, color = OwlexColors.TextSecondary)
+        Text(label, Modifier.weight(1f), style = OwlexType.Hint, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(tokensText(tokens), style = OwlexType.Hint, color = OwlexColors.TextSecondary)
         Box(Modifier.width(72.dp), contentAlignment = Alignment.CenterEnd) {
-            Text(share, style = OwlexType.Bar, color = OwlexColors.TextSecondary)
+            Text(share, style = OwlexType.Hint, color = OwlexColors.TextSecondary)
         }
     }
 }

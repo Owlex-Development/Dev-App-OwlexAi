@@ -146,7 +146,9 @@ fun ChatScreen(
     onOpenDrawer: () -> Unit,
     onOpenSettings: () -> Unit,
     /** Shown instead of the conversation, for a project whose Linux is not ready. */
-    blocker: (@Composable () -> Unit)? = null
+    blocker: (@Composable () -> Unit)? = null,
+    /** Opens Code on the project, where a file Owly writes shows as it is written. */
+    onOpenCode: (() -> Unit)? = null
 ) {
     val model = selectedModel()
     var input by rememberSaveable { mutableStateOf("") }
@@ -280,7 +282,7 @@ fun ChatScreen(
             when {
                 blocker != null -> blocker()
                 chat == null || chat.messages.isEmpty() -> EmptyChat(emptyTitle, hasKey = model != null, onOpenSettings)
-                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { chat.regenerate(model) })
+                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { chat.regenerate(model) }, onOpenCode = onOpenCode)
             }
         }
         if (blocker == null && voiceMode != VoiceMode.Off) {

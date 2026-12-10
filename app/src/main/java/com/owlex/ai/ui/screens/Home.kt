@@ -90,7 +90,7 @@ fun HomeScreen(
                     MenuEntry(Iconsax.FolderOpen, "Files") { onOpenFiles(env.key) },
                     MenuEntry(Iconsax.Code, "Code") { onOpenCode(env.key) }
                 )
-                ProjectChat(id, openDrawer, plusMenu, onOpenTerminal, onOpenBrowser, onGone = ::newChat, onOpen = onOpen)
+                ProjectChat(id, openDrawer, plusMenu, onOpenTerminal, onOpenBrowser, onGone = ::newChat, onOpen = onOpen, onOpenCode = onOpenCode)
             } else {
                 PlainChat(target.substring(2), openDrawer, emptyList(), onGone = ::newChat, onOpen = onOpen)
             }
@@ -139,7 +139,8 @@ private fun ProjectChat(
     onOpenTerminal: (LinuxEnv.Env) -> Unit,
     onOpenBrowser: (envKey: String, url: String?) -> Unit,
     onGone: () -> Unit,
-    onOpen: (Place) -> Unit
+    onOpen: (Place) -> Unit,
+    onOpenCode: (envKey: String) -> Unit
 ) {
     val projects by Projects.list.collectAsState()
     val states by Projects.states.collectAsState()
@@ -177,6 +178,7 @@ private fun ProjectChat(
         plusMenu = plusMenu,
         onOpenDrawer = openDrawer,
         onOpenSettings = { onOpen(Place.Settings) },
+        onOpenCode = { onOpenCode("project-${project.id}") },
         blocker = when (state) {
             is Projects.State.Creating -> {
                 { ProjectBlocker("Setting up ${project.distro?.name ?: "Linux"} for ${project.name}", "${state.files} files copied", working = true) }

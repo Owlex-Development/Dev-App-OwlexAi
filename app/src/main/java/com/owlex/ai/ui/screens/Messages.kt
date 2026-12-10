@@ -147,7 +147,7 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
 
 /** The messages of a chat, newest at the bottom, following the reply as it is written. */
 @Composable
-internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerate: () -> Unit) {
+internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerate: () -> Unit, onOpenCode: (() -> Unit)? = null) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
     val lastLength = (last?.text?.length ?: 0) + (last?.output?.length ?: 0)
@@ -162,6 +162,16 @@ internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenera
     LaunchedEffect(messages.size, lastLength, rows.size) {
         if (rows.isNotEmpty() && following) listState.scrollToItem(rows.lastIndex, Int.MAX_VALUE)
     }
+    // The words of a reply come in gradually: keep the bottom in view while they do.
+    LaunchedEffect(busy) {
+        while (true) {
+            kotlinx.coroutines.delay(if (busy) 50 else 120)
+            if (following && !listState.isScrollInProgress && listState.canScrollForward) {
+                val n = listState.layoutInfo.totalItemsCount
+                if (n > 0) listState.scrollToItem(n - 1, Int.MAX_VALUE)
+            } else if (!busy && (!following || !listState.canScrollForward)) break
+        }
+    }
 
     val scope = rememberCoroutineScope()
     Box(Modifier.fillMaxSize()) {
@@ -174,7 +184,7 @@ internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenera
         items(rows, key = { it.key }) { item ->
             when (item) {
                 is Item.User -> UserMessage(item.message)
-                is Item.Activity -> Activity(item.steps, item.running)
+                is Item.Activity -> Activity(item.steps, item.running, onOpenCode)
                 is Item.Reply -> AssistantMessage(
                     item.message,
                     showActions = item.showActions,
@@ -298,7 +308,7 @@ private fun AssistantMessage(
         return
     }
     val context = LocalContext.current
-    val shown = shownText(message.text)
+    val shown = smoothText(message.id, shownText(message.text), message.streaming)
     Column(Modifier.fillMaxWidth()) {
         if (shown.isNotBlank()) SelectionContainer { MarkdownView(shown) }
         if (message.streaming && (shown.isBlank() || message.text.contains("```run"))) {
@@ -363,7 +373,7 @@ private fun liveLabel(step: ChatMessage): String = when {
         is Action.MakeDir -> "Creating ${a.path}"
         Action.Command -> "Running ${step.command.orEmpty().lineSequence().first().take(60)}"
     }
-    else -> step.status ?: "Thinking"
+    else -> liveWriteOf(step.text)?.let { "Writing ${it.first.substringAfterLast('/')}" } ?: step.status ?: "Thinking"
 }
 
 /**
@@ -371,7 +381,7 @@ private fun liveLabel(step: ChatMessage): String = when {
  * afterwards, a summary. A tap opens the timeline of everything it said, ran and wrote.
  */
 @Composable
-private fun Activity(steps: List<ChatMessage>, running: Boolean) {
+private fun Activity(steps: List<ChatMessage>, running: Boolean, onOpenCode: (() -> Unit)?) {
     var open by rememberSaveable(steps.first().id) { mutableStateOf(false) }
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
     val tools = steps.filter { it.tool }
@@ -410,17 +420,23 @@ private fun Activity(steps: List<ChatMessage>, running: Boolean) {
         }
         AnimatedVisibility(open) {
             Column(Modifier.fillMaxWidth().padding(top = OwlexSpace.xs)) {
-                steps.forEachIndexed { index, step -> Step(step, isLast = index == steps.lastIndex) }
+                steps.forEachIndexed { index, step -> Step(step, isLast = index == steps.lastIndex, onOpenCode) }
             }
+        }
+        // Folded: the file Owly is writing still shows, as it is written.
+        if (!open && current != null && !current.tool) {
+            val live = remember(current.text) { liveWriteOf(current.text) }
+            if (live != null) LiveFile(live.first, live.second, current.cwd, onOpenCode)
         }
     }
 }
 
 /** One entry of the timeline: an icon on a thin line, then the step. */
 @Composable
-private fun Step(step: ChatMessage, isLast: Boolean) {
-    val said = if (step.tool) "" else shownText(step.text)
-    if (!step.tool && said.isBlank()) return
+private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) {
+    val said = if (step.tool) "" else smoothText(step.id, shownText(step.text), step.streaming)
+    val live = if (!step.tool && step.streaming) remember(step.text) { liveWriteOf(step.text) } else null
+    if (!step.tool && said.isBlank() && live == null) return
     val icon = when {
         !step.tool -> Iconsax.MessageText
         else -> when (actionOf(step.command.orEmpty())) {
@@ -443,7 +459,10 @@ private fun Step(step: ChatMessage, isLast: Boolean) {
         Spacer(Modifier.width(OwlexSpace.sm))
         Column(Modifier.weight(1f).padding(bottom = OwlexSpace.md)) {
             if (step.tool) ToolStep(step)
-            else SelectionContainer { MarkdownView(said, color = OwlexColors.TextSecondary) }
+            else {
+                if (said.isNotBlank()) SelectionContainer { MarkdownView(said, color = OwlexColors.TextSecondary) }
+                if (live != null) LiveFile(live.first, live.second, step.cwd, onOpenCode)
+            }
         }
     }
 }
@@ -455,12 +474,14 @@ private fun ToolStep(step: ChatMessage) {
     val action = remember(command) { actionOf(command) }
     val running = step.streaming
     val failed = !running && step.exitCode != null && step.exitCode != 0
-    var open by rememberSaveable(step.id) { mutableStateOf(false) }
-    val expanded = open || running
+    var open by rememberSaveable(step.id) { mutableStateOf(running) }
+    // It opens while it runs and stays open after, until the user closes it.
+    LaunchedEffect(running) { if (running) open = true }
+    val expanded = open
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(Modifier.fillMaxWidth()) {
             Row(
-                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !running) { open = !open }.padding(vertical = 2.dp),
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable { open = !open }.padding(vertical = 2.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 val (verb, target) = when (action) {
@@ -665,5 +686,99 @@ private fun Working(status: String? = null) {
             style = OwlexType.Body,
             color = OwlexColors.TextTertiary
         )
+    }
+}
+
+
+/**
+ * A reply's text as it is shown: while it streams, it comes in gradually, a few letters at a
+ * time at a pace that keeps up with what has arrived, instead of in jumps. Replies that were
+ * already written when they appear show whole.
+ */
+@Composable
+private fun smoothText(id: Long, text: String, streaming: Boolean): String {
+    val animate = remember(id) { streaming }
+    if (!animate) return text
+    var shown by remember(id) { mutableStateOf(Revealed.of(id)) }
+    val target by androidx.compose.runtime.rememberUpdatedState(text)
+    LaunchedEffect(id) {
+        var last = 0L
+        var carry = 0f
+        while (true) {
+            androidx.compose.runtime.withFrameNanos { now ->
+                val dt = if (last == 0L) 0.016f else ((now - last) / 1e9f).coerceAtMost(0.1f)
+                last = now
+                val left = target.length - shown
+                if (left > 0) {
+                    // About 90 letters a second, faster when far behind, so it never lags long.
+                    val speed = maxOf(90f, left * 3.5f)
+                    carry += speed * dt
+                    val step = carry.toInt()
+                    if (step > 0) { carry -= step; shown = minOf(target.length, shown + step); Revealed.set(id, shown) }
+                } else if (left < 0) shown = target.length
+            }
+        }
+    }
+    return text.take(shown.coerceAtMost(text.length)).let { cut ->
+        // Do not stop in the middle of a word of a surrogate pair.
+        if (cut.isNotEmpty() && cut.last().isHighSurrogate()) cut.dropLast(1) else cut
+    }
+}
+
+/** How much of each reply has been shown, so a reply moving into the timeline goes on where it was. */
+private object Revealed {
+    private val shown = HashMap<Long, Int>()
+    fun of(id: Long): Int = synchronized(shown) { shown[id] ?: 0 }
+    fun set(id: Long, n: Int) = synchronized(shown) { if (shown.size > 200) shown.clear(); shown[id] = n }
+}
+
+/** The file Owly is writing, as it is written: its newest lines, and Code to watch it there. */
+@Composable
+private fun LiveFile(path: String, content: String, cwd: String?, onOpenCode: (() -> Unit)?) {
+    val colors = if (LocalOwlexPalette.current.isDark) CodeColors.Dark else CodeColors.Light
+    val language = path.substringAfterLast('.', "").lowercase().let {
+        when (it) { "py" -> "python"; "js" -> "javascript"; "ts" -> "typescript"; "sh" -> "bash"; "kt" -> "kotlin"; "md" -> "markdown"; else -> it }
+    }
+    val lines = content.count { it == '\n' } + 1
+    // Only the end is drawn: highlighting a long file on every letter would be slow.
+    val tail = content.lines().takeLast(14).joinToString("\n")
+    val highlighted = remember(tail, language, colors) { CodeHighlighter.highlight(tail, language, colors) }
+    val shape = RoundedCornerShape(12.dp)
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(
+            Modifier
+                .padding(top = OwlexSpace.xs)
+                .fillMaxWidth()
+                .clip(shape)
+                .background(OwlexColors.Fill)
+                .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+        ) {
+            Row(Modifier.padding(start = OwlexSpace.md, end = 6.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = OwlexColors.TextTertiary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    absolute(path, cwd), Modifier.weight(1f),
+                    style = MonoStyle, color = OwlexColors.TextSecondary, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Text("$lines lines", style = OwlexType.Hint, color = OwlexColors.TextHint)
+                if (onOpenCode != null) {
+                    Spacer(Modifier.width(4.dp))
+                    Row(
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable(onClick = onOpenCode).padding(horizontal = 8.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Iconsax.Code, null, Modifier.size(14.dp), tint = OwlexColors.TextSecondary)
+                        Spacer(Modifier.width(4.dp))
+                        Text("Code", style = OwlexType.Hint, color = OwlexColors.TextSecondary)
+                    }
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
+            Text(
+                highlighted + androidx.compose.ui.text.AnnotatedString("▌"),
+                Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = 10.dp),
+                style = MonoStyle
+            )
+        }
     }
 }
