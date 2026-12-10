@@ -370,6 +370,24 @@ object LinuxEnv {
     // Running
     // -----------------------------------------------------------------------------------
 
+    /**
+     * The command of the user's terminal in [env]. With bash, it reads the login files and
+     * the distro's .bashrc as usual, then sets the same prompt as Owly's terminal
+     * (root@<distro>:<folder># in green), which .bashrc would otherwise replace.
+     */
+    fun terminalShell(env: Env): List<String> {
+        val shell = shellOf(env)
+        if (shell != "/bin/bash") return listOf(shell, "-l")
+        runCatching {
+            File(resolve(env.rootfs, "etc", followLast = true), "owlexai.bashrc").writeText(
+                "[ -f /etc/profile ] && . /etc/profile\n" +
+                    "[ -f ~/.bashrc ] && . ~/.bashrc\n" +
+                    "PS1='\\[\\e[38;2;108;203;122m\\]\\u@\${OWLEX_NAME:-linux}:\\w#\\[\\e[0m\\] '\n"
+            )
+        }.onFailure { return listOf(shell, "-l") }
+        return listOf(shell, "--rcfile", "/etc/owlexai.bashrc", "-i")
+    }
+
     /** The shell to start in [env]: bash when it has one. */
     fun shellOf(env: Env): String =
         if (resolve(env.rootfs, "bin/bash", followLast = true).isFile) "/bin/bash" else "/bin/sh"
@@ -451,6 +469,7 @@ object LinuxEnv {
             add("LANG=C.UTF-8")
             add("PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin")
             add("PORT=${portOf(env)}")
+            add("OWLEX_NAME=${env.distro.id}")
             // The user's Google AI key, for programs that call Gemini (set in Settings).
             Settings.googleKey(app)?.let { key ->
                 add("GEMINI_API_KEY=$key")

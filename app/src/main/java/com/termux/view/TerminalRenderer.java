@@ -62,11 +62,11 @@ public final class TerminalRenderer {
         }
         mProportional = Math.abs(asciiMeasures['i'] - asciiMeasures['m']) > 0.5f;
         if (mProportional) {
-            // A column as wide as an average letter, so text keeps its usual spacing.
+            // A column as wide as an average small letter, the most common in a terminal, so
+            // text keeps close to its usual spacing.
             float sum = 0;
-            int n = 0;
-            for (int i = 33; i < 127; i++) { sum += asciiMeasures[i]; n++; }
-            mFontWidth = (float) Math.ceil(sum / n);
+            for (int i = 'a'; i <= 'z'; i++) sum += asciiMeasures[i];
+            mFontWidth = sum / 26f;
         } else {
             mFontWidth = mTextPaint.measureText("X");
         }
