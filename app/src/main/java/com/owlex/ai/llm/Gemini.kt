@@ -138,6 +138,9 @@ object Gemini {
         val code = c.responseCode
         val body = runCatching { c.errorStream?.bufferedReader()?.readText() }.getOrNull().orEmpty()
         val message = runCatching { JSONObject(body).getJSONObject("error").getString("message") }.getOrNull()
+        if (code == 429 && modelId != null) {
+            Quota.hit(modelId, if (message?.contains("per day", true) == true || message?.contains("PerDay") == true) "Requests per day" else "Per minute")
+        }
         val text = when (code) {
             400 -> if (message?.contains("API key", true) == true) "Google says this key is not valid." else message ?: "Bad request"
             401, 403 -> "Google refused this key: ${message ?: "permission denied"}"

@@ -83,7 +83,6 @@ fun DrawerContent(
         Modifier
             .fillMaxHeight()
             .width(OwlexSize.DrawerWidth)
-            .clip(OwlexRadius.DrawerShape)
             .background(OwlexColors.Drawer)
             .statusBarsPadding()
             .navigationBarsPadding()
@@ -150,10 +149,6 @@ fun DrawerContent(
         }
 
         Row(Modifier.fillMaxWidth().padding(vertical = OwlexSpace.sm), verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(OwlexSize.Avatar).clip(CircleShape).background(OwlexColors.Avatar),
-                contentAlignment = Alignment.Center
-            ) { Text("O", style = OwlexType.CardTitle, color = Color.White) }
             Spacer(Modifier.weight(1f))
             Row(
                 Modifier

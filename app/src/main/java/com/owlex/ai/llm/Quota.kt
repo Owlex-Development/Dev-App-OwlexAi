@@ -65,6 +65,74 @@ object Quota {
 
     private fun countToday(modelId: String) {
         prefs.edit().putString(modelId, "${today()}|${usedToday(modelId) + 1}").apply()
+        changes.value++
+    }
+
+    /** Bumped whenever a count changes, so the usage sheet can follow. */
+    val changes = kotlinx.coroutines.flow.MutableStateFlow(0)
+
+    /** Tokens [modelId] used today (Google's own count). */
+    fun tokensToday(modelId: String): Long {
+        if (!::app.isInitialized) return 0
+        val saved = prefs.getString("t:$modelId", null) ?: return 0
+        val parts = saved.split('|')
+        return if (parts[0] == today()) parts.getOrNull(1)?.toLongOrNull() ?: 0 else 0
+    }
+
+    private fun addTokens(modelId: String, tokens: Int) {
+        prefs.edit().putString("t:$modelId", "${today()}|${tokensToday(modelId) + tokens}").apply()
+    }
+
+    /** Every model used today, with its requests. */
+    fun modelsToday(): Map<String, Int> {
+        if (!::app.isInitialized) return emptyMap()
+        return prefs.all.keys.filter { !it.startsWith("t:") && it != "hits" }
+            .associateWith { usedToday(it) }.filterValues { it > 0 }
+    }
+
+    /** This minute's requests and tokens for [modelId], and when the oldest leaves it. */
+    data class Minute(val requests: Int, val tokens: Int, val freeAt: Long?)
+
+    fun minute(modelId: String): Minute {
+        val now = System.currentTimeMillis()
+        val list = runCatching { synchronized(recent) { recent[modelId]?.toList() } }.getOrNull().orEmpty().filter { now - it.at < 60_000 }
+        return Minute(list.size, list.sumOf { it.tokens }, list.minOfOrNull { it.at }?.plus(60_000))
+    }
+
+    /** When Google's day ends: midnight in California, in the phone's time. */
+    fun resetAt(): Long {
+        val cal = java.util.Calendar.getInstance(TimeZone.getTimeZone("America/Los_Angeles"))
+        cal.add(java.util.Calendar.DAY_OF_YEAR, 1)
+        cal.set(java.util.Calendar.HOUR_OF_DAY, 0); cal.set(java.util.Calendar.MINUTE, 0)
+        cal.set(java.util.Calendar.SECOND, 0); cal.set(java.util.Calendar.MILLISECOND, 0)
+        return cal.timeInMillis
+    }
+
+    /** A limit Google (or the app) stopped a request for. */
+    data class Hit(val at: Long, val modelId: String, val what: String)
+
+    fun hit(modelId: String, what: String) {
+        if (!::app.isInitialized) return
+        val kept = hits().filter { System.currentTimeMillis() - it.at < 86_400_000 }.takeLast(19) + Hit(System.currentTimeMillis(), modelId, what)
+        prefs.edit().putString("hits", kept.joinToString("\n") { "${it.at}|${it.modelId}|${it.what}" }).apply()
+        changes.value++
+    }
+
+    fun hits(): List<Hit> {
+        if (!::app.isInitialized) return emptyList()
+        return prefs.getString("hits", null).orEmpty().split('\n').mapNotNull { line ->
+            val p = line.split('|')
+            if (p.size < 3) null else p[0].toLongOrNull()?.let { Hit(it, p[1], p.drop(2).joinToString("|")) }
+        }.filter { System.currentTimeMillis() - it.at < 86_400_000 }
+    }
+
+    /** The context window of [modelId], in tokens. */
+    fun contextOf(modelId: String): Int {
+        val id = modelId.lowercase()
+        return when {
+            "gemma" in id -> 131_072
+            else -> 1_048_576
+        }
     }
 
     /**
@@ -81,6 +149,7 @@ object Quota {
             val wait = mutex.withLock {
                 val used = usedToday(modelId)
                 if (used >= limits.rpd) {
+                    hit(modelId, "Requests per day")
                     throw DailyLimit("Today's ${limits.rpd} free requests for this model are used up.")
                 }
                 val now = System.currentTimeMillis()
@@ -109,7 +178,7 @@ object Quota {
                 if (waited) onWait(null)
                 return -wait
             }
-            if (!waited) AppLog.i(TAG, "$modelId: waiting ${wait / 1000} s to stay under the free limit")
+            if (!waited) { AppLog.i(TAG, "$modelId: waiting ${wait / 1000} s to stay under the free limit"); hit(modelId, "Per minute (waited ${wait / 1000} s)") }
             waited = true
             var left = wait
             while (left > 0) {
@@ -123,5 +192,7 @@ object Quota {
     /** Puts the real token count of the request [ticket] (from [acquire]) in its place. */
     suspend fun record(modelId: String, ticket: Long, tokens: Int) = mutex.withLock {
         recent[modelId]?.firstOrNull { it.at == ticket }?.tokens = tokens
+        addTokens(modelId, tokens)
+        changes.value++
     }
 }

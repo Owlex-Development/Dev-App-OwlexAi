@@ -186,6 +186,7 @@ fun ChatScreen(
     var voiceWorking by remember { mutableStateOf(false) }
     val levels = remember { mutableStateListOf<Float>() }
     var live by remember { mutableStateOf(false) }
+    var usageOpen by remember { mutableStateOf(false) }
     var afterGrant by remember { mutableStateOf<(() -> Unit)?>(null) }
     val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         if (granted) afterGrant?.invoke()
@@ -263,13 +264,18 @@ fun ChatScreen(
             subtitle = subtitle,
             leading = { RoundIconButton(Iconsax.Menu, "Open menu", onClick = onOpenDrawer) },
             trailing = {
-                Box {
-                    if (menu.isNotEmpty()) MoreButton({ menuOpen = true })
-                    else Spacer(Modifier.size(OwlexSize.RoundButton))
-                    OwlexMenu(menuOpen, { menuOpen = false }, menu)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    // How much of the free limits is used; a tap shows the details.
+                    if (chat != null) UsageRing(model) { usageOpen = true }
+                    Box {
+                        if (menu.isNotEmpty()) MoreButton({ menuOpen = true })
+                        else if (chat == null) Spacer(Modifier.size(OwlexSize.RoundButton))
+                        OwlexMenu(menuOpen, { menuOpen = false }, menu)
+                    }
                 }
             }
         )
+        if (usageOpen) UsageSheet(chat, model) { usageOpen = false }
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 blocker != null -> blocker()

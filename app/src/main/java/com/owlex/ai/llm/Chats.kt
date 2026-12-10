@@ -181,6 +181,45 @@ class ChatController(
         return listOf(Turn("system", systemPrompt())) + note + kept
     }
 
+    /** One part of what the next request sends, for the usage sheet. */
+    data class ContextPart(val label: String, val tokens: Int, val sent: Boolean = true)
+
+    /** The messages sent with the next request, the biggest first, for the usage sheet. */
+    data class MessageSize(val label: String, val tokens: Int)
+
+    /**
+     * What the next request would hold, in tokens (about 3 characters each): the
+     * conversation, command output, attached files and Owly's instructions, and what was
+     * left out of an old, long chat to save space.
+     */
+    fun contextUsage(): Pair<List<ContextPart>, List<MessageSize>> {
+        val withFiles = messages.filter { it.fromUser && !it.voice && it.attachments.isNotEmpty() }.takeLast(3).map { it.id }.toSet()
+        val shown = messages.filter { !it.note && !it.streaming }
+        var size = 0
+        var from = shown.size
+        while (from > 0 && size + shown[from - 1].text.length <= HISTORY_CHARS) size += shown[--from].text.length
+        val kept = shown.drop(from)
+        val left = shown.take(from)
+        fun tokens(text: String) = (text.length + 2) / 3
+        val talk = kept.filter { !it.tool }.sumOf { tokens(it.text) }
+        val output = kept.filter { it.tool }.sumOf { tokens(it.text) + 4 }
+        val files = kept.filter { it.id in withFiles }.sumOf { m -> m.attachments.sumOf { Attachments.tokensOf(it) } }
+        val system = tokens(systemPrompt())
+        val parts = listOf(
+            ContextPart("Messages", talk),
+            ContextPart("Command output", output),
+            ContextPart("Attached files", files),
+            ContextPart("Owly's instructions", system),
+            ContextPart("Left out (older)", left.sumOf { tokens(it.text) }, sent = false)
+        )
+        val sizes = kept.map { m ->
+            val who = when { m.tool -> "Output"; m.fromUser -> "You"; else -> "Owly" }
+            val first = m.text.lineSequence().firstOrNull { it.isNotBlank() }?.trim()?.take(40) ?: "(empty)"
+            MessageSize("$who · $first", tokens(m.text) + if (m.id in withFiles) m.attachments.sumOf { Attachments.tokensOf(it) } else 0)
+        }.sortedByDescending { it.tokens }
+        return parts to sizes
+    }
+
     private fun reply(model: Gemini.Model?) {
         if (model == null) {
             messages += ChatMessage(

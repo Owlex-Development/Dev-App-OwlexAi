@@ -151,7 +151,7 @@ private fun copyText(context: Context, text: String) {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun FilesScreen(envKey: String?, onBack: () -> Unit) {
+fun FilesScreen(envKey: String?, onBack: () -> Unit, onEditInCode: (String) -> Unit = {}) {
     val env = envFor(envKey)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -255,6 +255,7 @@ fun FilesScreen(envKey: String?, onBack: () -> Unit) {
     }
 
     fun entryMenu(e: Entry): List<MenuEntry> = listOfNotNull(
+        if (!e.folder && (e.kind == null || e.kind.isText)) MenuEntry(Iconsax.Code, "Edit in Code") { onEditInCode(e.path) } else null,
         if (!e.folder) MenuEntry(Iconsax.Document, "Open as text") { opened = e.path; readAs = ReadAs.Text; raw = true } else null,
         if (!e.folder) MenuEntry(Iconsax.Cpu, "Open as bytes") { opened = e.path; readAs = ReadAs.Bytes } else null,
         if (!e.folder) MenuEntry(Iconsax.Export, "Open in another app") { handOver(context, e.file, send = false) } else null,
@@ -372,7 +373,7 @@ fun FilesScreen(envKey: String?, onBack: () -> Unit) {
                             val kind = openKind ?: FileKind.Binary
                             val drawn = readAs == ReadAs.Own && kind in setOf(FileKind.Markdown, FileKind.Html, FileKind.Svg, FileKind.Csv, FileKind.Json)
                             listOfNotNull(
-                                if (kind.isText || readAs == ReadAs.Text) MenuEntry(Iconsax.Edit, "Edit") { startEditing() } else null,
+                                if (kind.isText || readAs == ReadAs.Text) MenuEntry(Iconsax.Edit, "Edit in Code") { opened?.let(onEditInCode) } else null,
                                 if (drawn) MenuEntry(Iconsax.Code, if (raw) "Show it drawn" else "Show the source") { raw = !raw } else null,
                                 if (readAs != ReadAs.Own) MenuEntry(Iconsax.Refresh, "Open normally") { readAs = ReadAs.Own; raw = false } else null,
                                 if (readAs != ReadAs.Text && !kind.isText) MenuEntry(Iconsax.Document, "Open as text") { readAs = ReadAs.Text; raw = true } else null,

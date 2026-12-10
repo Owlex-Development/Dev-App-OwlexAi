@@ -1,6 +1,10 @@
 package com.owlex.ai.ui.screens
 
 import android.app.Activity
+import androidx.compose.runtime.collectAsState
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.detectVerticalDragGestures
 import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
@@ -149,6 +153,25 @@ private fun allFiles(env: LinuxEnv.Env, root: String): List<String> {
 
 private enum class Panel { None, Output, Preview }
 
+private val LIVE_HEREDOC = Regex("""(?:^|\n)\s*(?:cat|tee)\s*(>>?)?\s*([^\s<>|;&]+)\s*<<-?\s*['"]?(\w+)['"]?[ \t]*\n""")
+
+/**
+ * While Owly's reply is still coming: the file its last ```run block is writing with a
+ * heredoc, and what it has written so far. Null when it is not writing a file.
+ */
+internal fun liveWriteOf(reply: String): Pair<String, String>? {
+    val start = reply.lastIndexOf("```run")
+    if (start < 0) return null
+    var block = reply.substring(start + 6).removePrefix("\n")
+    val fence = block.indexOf("\n```")
+    if (fence >= 0) block = block.substring(0, fence)
+    val m = LIVE_HEREDOC.findAll(block).lastOrNull() ?: return null
+    var body = block.substring(m.range.last + 1)
+    val end = Regex("(^|\n)" + Regex.escape(m.groupValues[3]) + "\\s*(\n|$)").find(body)
+    if (end != null) body = body.substring(0, end.range.first)
+    return m.groupValues[2] to body
+}
+
 /**
  * Code: an editor in the style of a desktop code editor, dark. Files of one Linux (a
  * project's own, or the Linux in use) in a tree on the left, open files as tabs, the path
@@ -158,7 +181,7 @@ private enum class Panel { None, Output, Preview }
  */
 @OptIn(ExperimentalLayoutApi::class, ExperimentalFoundationApi::class)
 @Composable
-fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env) -> Unit) {
+fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env) -> Unit, startFile: String? = null) {
     val env = envFor(envKey)
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -199,6 +222,10 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
     var closing by remember { mutableStateOf<Doc?>(null) }
     var folderDraft by remember { mutableStateOf<String?>(null) }
     val session = remember { RunSession() }
+    var panelHeight by rememberSaveable { mutableStateOf(260f) }
+    // The file Owly is writing right now, shown live and locked.
+    var liveDoc by remember { mutableStateOf<Doc?>(null) }
+    var viewingLive by remember { mutableStateOf(false) }
     val focus = remember { FocusRequester() }
     DisposableEffect(Unit) { onDispose { session.stop() } }
 
@@ -332,6 +359,53 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
     }
     BackHandler(onBack = ::up)
 
+    // A file asked for (from Files) opens once the Linux is there.
+    LaunchedEffect(env?.key, startFile) {
+        if (env != null && startFile != null) open(startFile)
+    }
+
+    // Owly's chat in this project: while its reply writes a file, that file shows here.
+    val projects by com.owlex.ai.projects.Projects.list.collectAsState()
+    val owly = remember(env?.key, projects) {
+        env?.key?.takeIf { it.startsWith("project-") }?.let { k ->
+            projects.firstOrNull { "project-${it.id}" == k }?.let(com.owlex.ai.projects.Projects::chatOf)
+        }
+    }
+    val writing by remember(owly) {
+        androidx.compose.runtime.derivedStateOf {
+            owly?.messages?.lastOrNull()?.takeIf { !it.fromUser && it.streaming }?.let { liveWriteOf(it.text) }
+        }
+    }
+    LaunchedEffect(writing) {
+        val e = env ?: return@LaunchedEffect
+        val w = writing
+        if (w != null) {
+            val (relative, content) = w
+            val path = if (relative.startsWith("/")) relative else FileKinds.join(LinuxEnv.modelCwd(e.key), relative.removePrefix("./"))
+            var d = liveDoc
+            if (d == null || d.path != path) {
+                d = Doc(path, runCatching { LinuxEnv.hostFile(e, path) }.getOrElse { File(path) }, "")
+                liveDoc = d
+                viewingLive = true
+                explorer = false
+                AppLog.i(TAG, "Showing Owly writing $path")
+            }
+            val shown = "$content▌"
+            d.value = TextFieldValue(shown, TextRange(shown.length))
+        } else liveDoc?.let { d ->
+            // Done: the real file opens once the command has written it.
+            liveDoc = null
+            val wasViewing = viewingLive
+            viewingLive = false
+            delay(1500)
+            treeTick++
+            if (wasViewing) {
+                val i = docs.indexOfFirst { it.path == d.path }
+                if (i >= 0) active = i else if (withContext(Dispatchers.IO) { d.file.isFile }) open(d.path)
+            }
+        }
+    }
+
     // ---- Dialogs ----
     naming?.let { (what, folder, old) ->
         DarkDialog(
@@ -439,6 +513,8 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
                 .navigationBarsPadding()
                 .imePadding()
         ) {
+            androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxSize()) {
+            val maxPanel = (maxHeight.value - 170f).coerceAtLeast(120f)
             Column(Modifier.fillMaxSize()) {
                 // ---- Title bar ----
                 Row(
@@ -448,7 +524,7 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
                     IdeIcon(Iconsax.ArrowLeft, "Back") { up() }
                     IdeIcon(Iconsax.Hierarchy, "Explorer") { explorer = !explorer }
                     Column(Modifier.weight(1f).padding(horizontal = 4.dp)) {
-                        Text(doc?.name ?: "Code", color = Ide.TextBright, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text((if (viewingLive) liveDoc?.name else null) ?: doc?.name ?: "Code", color = Ide.TextBright, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(
                             listOfNotNull(env?.label, root.substringAfterLast('/').ifEmpty { "/" }).joinToString(" · "),
                             color = Ide.TextMuted, fontSize = 11.sp, maxLines = 1, overflow = TextOverflow.Ellipsis
@@ -479,10 +555,31 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
                 }
 
                 // ---- Tabs ----
-                if (docs.isNotEmpty()) {
+                if (docs.isNotEmpty() || liveDoc != null) {
                     LazyRow(Modifier.fillMaxWidth().height(36.dp).background(Ide.TabBorder)) {
+                        liveDoc?.let { live ->
+                            item(key = "live") {
+                                Row(
+                                    Modifier
+                                        .fillMaxHeight()
+                                        .background(if (viewingLive) Ide.Editor else Ide.TabInactive)
+                                        .drawBehind {
+                                            if (viewingLive) drawRect(Ide.Green, Offset.Zero, androidx.compose.ui.geometry.Size(size.width, 1.5.dp.toPx()))
+                                        }
+                                        .clickable { viewingLive = true }
+                                        .padding(horizontal = 10.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(Iconsax.Lock, null, Modifier.size(13.dp), tint = Ide.Green)
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(live.name, color = if (viewingLive) Ide.TextBright else Ide.TextMuted, fontSize = 13.sp, maxLines = 1)
+                                    Spacer(Modifier.width(6.dp))
+                                    BlinkingDot(Modifier.size(7.dp))
+                                }
+                            }
+                        }
                         itemsIndexed(docs, key = { _, d -> d.path }) { i, d ->
-                            val selected = i == active
+                            val selected = i == active && !viewingLive
                             Row(
                                 Modifier
                                     .fillMaxHeight()
@@ -491,7 +588,7 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
                                         if (selected) drawRect(Ide.AccentBright, Offset.Zero, androidx.compose.ui.geometry.Size(size.width, 1.5.dp.toPx()))
                                         drawRect(Ide.TabBorder, Offset(size.width - 1.dp.toPx(), 0f), androidx.compose.ui.geometry.Size(1.dp.toPx(), size.height))
                                     }
-                                    .clickable { active = i }
+                                    .clickable { active = i; viewingLive = false }
                                     .padding(start = 10.dp, end = 4.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
@@ -510,7 +607,7 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
                         }
                     }
                     // Breadcrumbs: where the file is.
-                    doc?.let { d ->
+                    (if (viewingLive) liveDoc else doc)?.let { d ->
                         val parts = d.path.removePrefix(root).trim('/').split('/').filter { it.isNotEmpty() }
                         Row(
                             Modifier.fillMaxWidth().background(Ide.Editor).horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 3.dp),
@@ -526,7 +623,20 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
 
                 // ---- Editor ----
                 Box(Modifier.weight(1f).fillMaxWidth().background(Ide.Editor)) {
+                    val live = liveDoc
                     when {
+                        viewingLive && live != null -> Column(Modifier.fillMaxSize()) {
+                            Row(
+                                Modifier.fillMaxWidth().background(Ide.SideBar).padding(horizontal = 12.dp, vertical = 6.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Icon(Iconsax.Lock, null, Modifier.size(14.dp), tint = Ide.TextDim)
+                                Spacer(Modifier.width(8.dp))
+                                Text("Owly is writing this file · read-only", color = Ide.TextDim, fontSize = 12.sp, modifier = Modifier.weight(1f))
+                                BlinkingDot(Modifier.size(8.dp))
+                            }
+                            key(live.path) { CodeEditor(live, fontSize, wrap, find, focus, Modifier.fillMaxSize(), readOnly = true) }
+                        }
                         env == null -> Welcome(null, {}, {}, {})
                         doc == null -> Welcome(
                             env.label,
@@ -556,18 +666,21 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
                         env = env,
                         onPanel = { panel = it },
                         onRunLine = ::runLine,
-                        modifier = Modifier.fillMaxWidth().weight(0.8f)
+                        onDrag = { dy -> panelHeight = (panelHeight - dy).coerceIn(90f, maxPanel) },
+                        onToggle = { panelHeight = if (panelHeight < maxPanel - 40f) maxPanel else 260f.coerceAtMost(maxPanel) },
+                        modifier = Modifier.fillMaxWidth().height(panelHeight.coerceIn(90f, maxPanel).dp)
                     )
                 } else if (panel == Panel.Preview) {
                     LaunchedEffect(Unit) { panel = Panel.Output }
                 }
 
                 // ---- Key bar (typing) or status bar ----
-                if (imeVisible && doc != null && doc.kind == FileKind.Text) {
+                if (imeVisible && !viewingLive && doc != null && doc.kind == FileKind.Text) {
                     KeyBar(doc, onSave = { save(doc) }, onFind = { find.open = !find.open })
                 } else {
-                    StatusBar(doc, branch, session.running)
+                    StatusBar(if (viewingLive) liveDoc else doc, branch, session.running)
                 }
+            }
             }
 
             // ---- Explorer ----
@@ -896,11 +1009,29 @@ private fun OutputPanel(
     env: LinuxEnv.Env?,
     onPanel: (Panel) -> Unit,
     onRunLine: (String) -> Unit,
+    onDrag: (Float) -> Unit,
+    onToggle: () -> Unit,
     modifier: Modifier
 ) {
+    val density = androidx.compose.ui.platform.LocalDensity.current.density
     Column(modifier.background(Ide.Editor)) {
         Box(Modifier.fillMaxWidth().height(1.dp).background(Ide.Border))
-        Row(Modifier.fillMaxWidth().height(34.dp).padding(horizontal = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+        // Drag the header up or down to resize the panel; double tap to make it tall or small.
+        Box(
+            Modifier.fillMaxWidth().height(14.dp)
+                .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> onDrag(dy / density) } }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onToggle() }) },
+            contentAlignment = Alignment.Center
+        ) {
+            Box(Modifier.size(36.dp, 4.dp).clip(RoundedCornerShape(2.dp)).background(Ide.WidgetBorder))
+        }
+        Row(
+            Modifier.fillMaxWidth().height(30.dp)
+                .pointerInput(Unit) { detectVerticalDragGestures { _, dy -> onDrag(dy / density) } }
+                .pointerInput(Unit) { detectTapGestures(onDoubleTap = { onToggle() }) }
+                .padding(horizontal = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
             PanelTab("OUTPUT", panel == Panel.Output) { onPanel(Panel.Output) }
             if (doc?.language?.preview == true) PanelTab("PREVIEW", panel == Panel.Preview) { onPanel(Panel.Preview) }
             Spacer(Modifier.weight(1f))

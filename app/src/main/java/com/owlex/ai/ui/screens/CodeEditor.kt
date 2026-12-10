@@ -590,7 +590,7 @@ fun Doc.position(): Pair<Int, Int> {
  * suggestion list next to the cursor while a word is typed.
  */
 @Composable
-fun CodeEditor(doc: Doc, fontSize: Float, wrap: Boolean, find: FindState, focus: FocusRequester, modifier: Modifier = Modifier) {
+fun CodeEditor(doc: Doc, fontSize: Float, wrap: Boolean, find: FindState, focus: FocusRequester, modifier: Modifier = Modifier, readOnly: Boolean = false) {
     val density = LocalDensity.current
     val vScroll = rememberScrollState()
     val hScroll = rememberScrollState()
@@ -708,6 +708,7 @@ fun CodeEditor(doc: Doc, fontSize: Float, wrap: Boolean, find: FindState, focus:
                             }
                         },
                         textStyle = style,
+                        readOnly = readOnly,
                         cursorBrush = SolidColor(Color(0xFFAEAFAD)),
                         visualTransformation = transformation,
                         keyboardOptions = KeyboardOptions(

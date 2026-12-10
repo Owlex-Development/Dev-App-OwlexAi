@@ -83,6 +83,7 @@ class MainActivity : ComponentActivity() {
                 var browserUrl by rememberSaveable { mutableStateOf<String?>(null) }
                 var filesEnv by rememberSaveable { mutableStateOf<String?>(null) }
                 var codeEnv by rememberSaveable { mutableStateOf<String?>(null) }
+                var codeFile by rememberSaveable { mutableStateOf<String?>(null) }
 
                 // Keeps each screen's state while another screen is on top.
                 val saved = rememberSaveableStateHolder()
@@ -121,7 +122,7 @@ class MainActivity : ComponentActivity() {
                                         open(Screen.Browser)
                                     }
                                     Place.Files -> { filesEnv = null; open(Screen.Files) }
-                                    Place.Code -> { codeEnv = null; open(Screen.Code) }
+                                    Place.Code -> { codeEnv = null; codeFile = null; open(Screen.Code) }
                                     Place.Settings -> open(Screen.Settings)
                                 }
                             },
@@ -129,7 +130,7 @@ class MainActivity : ComponentActivity() {
                             onOpenBrowser = { key, url -> browserEnv = key; browserUrl = url; open(Screen.Browser) },
                             onOpenModelTerminal = { key -> modelTermKey = key; open(Screen.ModelTerminal) },
                             onOpenFiles = { key -> filesEnv = key; open(Screen.Files) },
-                            onOpenCode = { key -> codeEnv = key; open(Screen.Code) },
+                            onOpenCode = { key -> codeEnv = key; codeFile = null; open(Screen.Code) },
                             updateState = updateState,
                             onInstallUpdate = ::installUpdate
                         )
@@ -159,8 +160,11 @@ class MainActivity : ComponentActivity() {
                         )
                         Screen.Terminal -> TerminalScreen(onBack = ::back, onOpenLinux = { open(Screen.Linux) }, env = terminalEnv)
                         Screen.Browser -> BrowserScreen(envKey = browserEnv, startUrl = browserUrl, onBack = ::back)
-                        Screen.Files -> FilesScreen(envKey = filesEnv, onBack = ::back)
-                        Screen.Code -> IdeScreen(envKey = codeEnv, onBack = ::back, onOpenTerminal = { env -> terminalEnv = env; open(Screen.Terminal) })
+                        Screen.Files -> FilesScreen(
+                            envKey = filesEnv, onBack = ::back,
+                            onEditInCode = { path -> codeEnv = filesEnv; codeFile = path; open(Screen.Code) }
+                        )
+                        Screen.Code -> IdeScreen(envKey = codeEnv, startFile = codeFile, onBack = ::back, onOpenTerminal = { env -> terminalEnv = env; open(Screen.Terminal) })
                         Screen.Linux -> LinuxScreen(onBack = ::back, onOpenTerminal = { terminalEnv = null; open(Screen.Terminal) })
                     }
                 }
