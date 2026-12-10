@@ -147,7 +147,6 @@ object Quota {
         val tokens = minOf(contextOf(modelId) / 2, limitsOf(modelId).tpm / 8).coerceAtLeast(4_000)
         return tokens * 3
     }
-    }
 
     /**
      * Waits until a request of about [tokens] to [modelId] fits in this minute's limits, then
