@@ -92,10 +92,18 @@ object Chats {
     }
 
     fun delete(id: String) {
-        controllers.remove(id)?.stop()
+        val controller = controllers.remove(id)
+        controller?.stop()
+        val known = controller?.messages?.toList()
         _list.update { list -> list.filter { it.id != id } }
         writeIndex()
-        io.launch { File(dir, "$id.json").delete() }
+        io.launch {
+            val file = File(dir, "$id.json")
+            // Its attached files go with it.
+            val messages = known ?: runCatching { ChatStore.read(file) }.getOrDefault(emptyList())
+            Attachments.delete(messages.flatMap { it.attachments })
+            file.delete()
+        }
     }
 
     private fun titleOf(text: String): String {

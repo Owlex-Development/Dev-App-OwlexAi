@@ -198,13 +198,26 @@ object Gemini {
         val contents = JSONArray()
         var lastRole = ""
         var lastText = StringBuilder()
+        var lastFiles = mutableListOf<Attachment>()
+        var fileTokens = 0
+        var fileChars = 0
         fun flush() {
-            if (lastRole.isNotEmpty()) contents.put(JSONObject().put("role", lastRole).put("parts", JSONArray().put(JSONObject().put("text", lastText.toString()))))
+            if (lastRole.isEmpty()) return
+            val parts = JSONArray()
+            // Files first, then the words about them.
+            lastFiles.forEach { a ->
+                Attachments.partsOf(a).forEach { p ->
+                    p.optJSONObject("inlineData")?.let { fileChars += it.optString("data").length; fileTokens += Attachments.tokensOf(a) }
+                    parts.put(p)
+                }
+            }
+            if (lastText.isNotBlank() || lastFiles.isEmpty()) parts.put(JSONObject().put("text", lastText.toString()))
+            contents.put(JSONObject().put("role", lastRole).put("parts", parts))
         }
         turns.filter { it.role != "system" }.forEach { t ->
             val role = if (t.role == "assistant") "model" else "user"
-            if (role == lastRole) lastText.append("\n\n").append(t.text)
-            else { flush(); lastRole = role; lastText = StringBuilder(t.text) }
+            if (role == lastRole) { lastText.append("\n\n").append(t.text); lastFiles += t.attachments }
+            else { flush(); lastRole = role; lastText = StringBuilder(t.text); lastFiles = t.attachments.toMutableList() }
         }
         flush()
         body.put("contents", contents)
@@ -217,7 +230,8 @@ object Gemini {
         var ok: HttpURLConnection? = null
         val payload = body.toString()
         // About 3 characters a token (fewer for Arabic): the real count replaces it afterwards.
-        val estimate = payload.length / 3 + 2000
+        // Pictures and PDFs are sent as data: they count by Google's own measure, not by size.
+        val estimate = (payload.length - fileChars) / 3 + fileTokens + 2000
         var ticket = 0L
         while (ok == null) {
             ticket = Quota.acquire(modelId, estimate, onWait)

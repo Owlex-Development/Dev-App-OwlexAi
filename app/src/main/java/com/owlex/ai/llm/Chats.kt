@@ -37,11 +37,13 @@ data class ChatMessage(
     /** The folder the command started in. */
     val cwd: String? = null,
     /** While waiting: why (Google busy, trying again). Not saved. */
-    val status: String? = null
+    val status: String? = null,
+    /** Pictures and documents the user attached to this message. */
+    val attachments: List<Attachment> = emptyList()
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
-data class Turn(val role: String, val text: String)
+data class Turn(val role: String, val text: String, val attachments: List<Attachment> = emptyList())
 
 /** One conversation: its messages, and sending them to the picked Gemini model. */
 class ChatController(
@@ -72,10 +74,19 @@ class ChatController(
         scope.launch(Dispatchers.IO) { runCatching { ChatStore.write(file, snapshot) }.onFailure { AppLog.e(TAG, "$name: could not save the chat", it) } }
     }
 
-    fun send(text: String, model: Gemini.Model?) {
+    fun send(text: String, model: Gemini.Model?, attachments: List<Attachment> = emptyList()) {
         if (busy) return
-        messages += ChatMessage(System.nanoTime(), fromUser = true, text = text)
-        AppLog.i("Chat", "$name · user: $text")
+        messages += ChatMessage(System.nanoTime(), fromUser = true, text = text, attachments = attachments)
+        AppLog.i("Chat", "$name · user: $text" + if (attachments.isEmpty()) "" else " [attached: ${attachments.joinToString { it.name }}]")
+        // In a project, the files are also put in its Linux, where Owly's commands can use them.
+        linux()?.let { env ->
+            attachments.forEach { a ->
+                runCatching {
+                    val target = File(File(env.rootfs, "root/uploads").apply { mkdirs() }, a.name)
+                    a.file.copyTo(target, overwrite = true)
+                }.onFailure { AppLog.w(TAG, "$name: could not put ${a.name} in the Linux: ${it.message}") }
+            }
+        }
         save()
         reply(model)
     }
@@ -95,10 +106,20 @@ class ChatController(
      * [HISTORY_CHARS], so a long chat does not use up the free tokens per minute.
      */
     private fun history(): List<Turn> {
+        // Only the newest attachments are sent again with each request: older ones are named.
+        val withFiles = messages.filter { it.fromUser && it.attachments.isNotEmpty() }.takeLast(3).map { it.id }.toSet()
+        val inLinux = linux() != null
         val turns = messages.filter { !it.note && !it.streaming }.map {
             when {
                 it.tool -> Turn("user", "Output of your command:\n" + it.text)
-                it.fromUser -> Turn("user", it.text)
+                it.fromUser -> {
+                    val names = it.attachments.joinToString { a -> a.name }
+                    val where = if (inLinux && it.attachments.isNotEmpty()) {
+                        "\n(Attached files are also in this Linux: " + it.attachments.joinToString { a -> "/root/uploads/${a.name}" } + ")"
+                    } else ""
+                    if (it.id in withFiles) Turn("user", it.text + where, it.attachments)
+                    else Turn("user", it.text + (if (names.isNotEmpty()) "\n(Earlier attached: $names)" else "") + where)
+                }
                 else -> Turn("assistant", it.text)
             }
         }
@@ -224,6 +245,7 @@ class ChatController(
 
     fun clear() {
         stop()
+        Attachments.delete(messages.flatMap { it.attachments })
         messages.clear()
         save()
     }

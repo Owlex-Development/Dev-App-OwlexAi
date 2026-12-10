@@ -1,5 +1,9 @@
 package com.owlex.ai.ui.screens
 
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import androidx.compose.foundation.horizontalScroll
+
 import com.owlex.ai.ui.theme.Iconsax
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -159,6 +163,8 @@ internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenera
         if (rows.isNotEmpty() && following) listState.scrollToItem(rows.lastIndex, Int.MAX_VALUE)
     }
 
+    val scope = rememberCoroutineScope()
+    Box(Modifier.fillMaxSize()) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().edgeFade(),
@@ -167,7 +173,7 @@ internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenera
     ) {
         items(rows, key = { it.key }) { item ->
             when (item) {
-                is Item.User -> UserMessage(item.message.text)
+                is Item.User -> UserMessage(item.message)
                 is Item.Activity -> Activity(item.steps, item.running)
                 is Item.Reply -> AssistantMessage(
                     item.message,
@@ -179,6 +185,24 @@ internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenera
             }
         }
     }
+    // Back down to the newest message, once scrolled away from it.
+    androidx.compose.animation.AnimatedVisibility(
+        visible = listState.canScrollForward && !following,
+        modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = OwlexSpace.md),
+        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.scaleIn(initialScale = 0.8f),
+        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.scaleOut(targetScale = 0.8f)
+    ) {
+        ScrollDownButton({
+            following = true
+            scope.launch {
+                if (rows.isNotEmpty()) {
+                    listState.animateScrollToItem(rows.lastIndex)
+                    listState.scrollToItem(rows.lastIndex, Int.MAX_VALUE)
+                }
+            }
+        })
+    }
+    }
 }
 
 /** A reply as shown: the ```run block it ends with is drawn as a command row instead. */
@@ -189,7 +213,26 @@ private fun shownText(text: String): String {
 
 /** The user's message: a grey bubble on the right, at most four fifths of the width. */
 @Composable
-private fun UserMessage(text: String) {
+private fun UserMessage(message: ChatMessage) {
+    val text = message.text
+    val context = LocalContext.current
+    Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
+        // Attached pictures and documents, above the words, as square tiles.
+        if (message.attachments.isNotEmpty()) {
+            Row(
+                Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
+            ) {
+                message.attachments.forEach { a -> AttachmentTile(a, 112.dp, onClick = { openAttachment(context, a) }) }
+            }
+            if (text.isNotEmpty()) Spacer(Modifier.height(OwlexSpace.xs))
+        }
+        if (text.isNotEmpty()) UserBubble(text)
+    }
+}
+
+@Composable
+private fun UserBubble(text: String) {
     BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
         SelectionContainer {
             Text(

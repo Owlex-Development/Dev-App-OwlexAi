@@ -247,6 +247,50 @@ object Iconsax {
         )
     }
 
+    /** iconsax linear `camera` */
+    val Camera: ImageVector by lazy {
+        icon(
+            "Camera",
+            p("M6.76 22h10.48c2.76 0 3.86-1.69 3.99-3.75l.52-8.26A3.753 3.753 0 0 0 18 6c-.61 0-1.17-.35-1.45-.89l-.72-1.45C15.37 2.75 14.17 2 13.15 2h-2.29c-1.03 0-2.23.75-2.69 1.66l-.72 1.45C7.17 5.65 6.61 6 6 6 3.83 6 2.11 7.83 2.25 9.99l.52 8.26C2.89 20.31 4 22 6.76 22ZM10.5 8h3", stroke = true, round = true),
+            p("M12 18c1.79 0 3.25-1.46 3.25-3.25S13.79 11.5 12 11.5s-3.25 1.46-3.25 3.25S10.21 18 12 18Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `gallery` */
+    val Gallery: ImageVector by lazy {
+        icon(
+            "Gallery",
+            p("M9 22h6c5 0 7-2 7-7V9c0-5-2-7-7-7H9C4 2 2 4 2 9v6c0 5 2 7 7 7Z", stroke = true, round = true),
+            p("M9 10a2 2 0 1 0 0-4 2 2 0 0 0 0 4ZM2.67 18.95l4.93-3.31c.79-.53 1.93-.47 2.64.14l.33.29c.78.67 2.04.67 2.82 0l4.16-3.57c.78-.67 2.04-.67 2.82 0L22 13.9", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `document-upload` */
+    val DocumentUpload: ImageVector by lazy {
+        icon(
+            "DocumentUpload",
+            p("M9 17v-6l-2 2M9 11l2 2", stroke = true, round = true),
+            p("M22 10v5c0 5-2 7-7 7H9c-5 0-7-2-7-7V9c0-5 2-7 7-7h5", stroke = true, round = true),
+            p("M22 10h-4c-3 0-4-1-4-4V2l8 8Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `arrow-down` */
+    val ArrowDown: ImageVector by lazy {
+        icon(
+            "ArrowDown",
+            p("M18.07 14.43L12 20.5l-6.07-6.07M12 3.5v16.83", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `close-circle` */
+    val CloseCircle: ImageVector by lazy {
+        icon(
+            "CloseCircle",
+            p("M12 22c5.5 0 10-4.5 10-10S17.5 2 12 2 2 6.5 2 12s4.5 10 10 10ZM9.17 14.83l5.66-5.66M14.83 14.83 9.17 9.17", stroke = true, round = true)
+        )
+    }
+
     /** iconsax linear `sun-1` */
     val Sun: ImageVector by lazy {
         icon(

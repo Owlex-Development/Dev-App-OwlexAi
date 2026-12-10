@@ -1,5 +1,17 @@
 package com.owlex.ai.ui.screens
 
+import android.net.Uri
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.runtime.rememberCoroutineScope
+import com.owlex.ai.AppLog
+import com.owlex.ai.llm.Attachment
+import com.owlex.ai.llm.Attachments
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
 import android.app.Activity
 import android.content.ActivityNotFoundException
 import android.content.Intent
@@ -126,12 +138,41 @@ fun ChatScreen(
     var input by rememberSaveable { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
+    var adding by remember { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    // Files picked for the next message, shown in the input box until it is sent.
+    val pending = remember { mutableStateListOf<Attachment>() }
+
+    fun attach(uris: List<Uri>, deleteAfter: java.io.File? = null) {
+        if (uris.isEmpty()) return
+        scope.launch {
+            uris.forEach { uri ->
+                val result = withContext(Dispatchers.IO) { runCatching { Attachments.import(uri) } }
+                result.onSuccess { pending += it }.onFailure {
+                    AppLog.w("Attachments", "Could not attach: ${it.message}")
+                    Toast.makeText(context, it.message ?: "Could not attach that file", Toast.LENGTH_SHORT).show()
+                }
+            }
+            deleteAfter?.delete()
+        }
+    }
+    val photos = rememberLauncherForActivityResult(ActivityResultContracts.PickMultipleVisualMedia(10)) { attach(it) }
+    val files = rememberLauncherForActivityResult(ActivityResultContracts.OpenMultipleDocuments()) { attach(it) }
+    var cameraFile by remember { mutableStateOf<java.io.File?>(null) }
+    val camera = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture()) { taken ->
+        val file = cameraFile
+        if (taken && file != null && file.length() > 0) attach(listOf(Uri.fromFile(file)), deleteAfter = file)
+        else file?.delete()
+    }
 
     fun send() {
         val text = input.trim()
-        if (chat == null || text.isEmpty() || chat.busy) return
+        if (chat == null || (text.isEmpty() && pending.isEmpty()) || chat.busy) return
         input = ""
-        chat.send(text, model)
+        val files = pending.toList()
+        pending.clear()
+        chat.send(text, model, files)
     }
 
     Column(
@@ -171,13 +212,39 @@ fun ChatScreen(
                 onSend = ::send,
                 busy = chat?.busy == true,
                 onStop = { chat?.stop() },
-                plusMenu = plusMenu,
+                onAdd = { adding = true },
+                attachments = pending,
+                onRemove = { a -> pending.remove(a); Attachments.delete(listOf(a)) },
                 modifier = Modifier.padding(start = OwlexSpace.sm, end = OwlexSpace.sm, bottom = OwlexSpace.xs)
             )
         }
     }
 
     if (picking) ModelSheet(onDismiss = { picking = false }, onOpenSettings = { picking = false; onOpenSettings() })
+    if (adding) {
+        AddContextSheet(
+            onDismiss = { adding = false },
+            onCamera = {
+                adding = false
+                try {
+                    val (file, uri) = Attachments.cameraTarget()
+                    cameraFile = file
+                    camera.launch(uri)
+                } catch (e: Exception) {
+                    Toast.makeText(context, "No camera app on this phone", Toast.LENGTH_SHORT).show()
+                }
+            },
+            onPhotos = {
+                adding = false
+                photos.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+            },
+            onFiles = {
+                adding = false
+                runCatching { files.launch(arrayOf("*/*")) }
+            },
+            more = plusMenu
+        )
+    }
 }
 
 /** "Gemini Flash-Lite" → "Flash-Lite", as the composer shows it. */
@@ -223,18 +290,21 @@ private fun Composer(
     onSend: () -> Unit,
     busy: Boolean,
     onStop: () -> Unit,
-    plusMenu: List<MenuEntry>,
+    onAdd: () -> Unit,
+    attachments: List<Attachment>,
+    onRemove: (Attachment) -> Unit,
     modifier: Modifier = Modifier
 ) {
     val context = LocalContext.current
-    var plusOpen by remember { mutableStateOf(false) }
     var expanded by rememberSaveable { mutableStateOf(value.isNotEmpty()) }
+    // Attached files open the box, so they show above the message.
+    LaunchedEffect(attachments.size) { if (attachments.isNotEmpty()) expanded = true }
     val focus = remember { FocusRequester() }
     val imeVisible = WindowInsets.isImeVisible
     var imeWasVisible by remember { mutableStateOf(false) }
     // Closes back into the capsule when the keyboard goes away with nothing written.
     LaunchedEffect(imeVisible) {
-        if (imeWasVisible && !imeVisible && value.isEmpty()) expanded = false
+        if (imeWasVisible && !imeVisible && value.isEmpty() && attachments.isEmpty()) expanded = false
         imeWasVisible = imeVisible
     }
     LaunchedEffect(expanded) { if (expanded) runCatching { focus.requestFocus() } }
@@ -278,10 +348,7 @@ private fun Composer(
     }
 
     @Composable
-    fun Plus() = Box {
-        RoundIconButton(Iconsax.Add, "More", { plusOpen = true }, style = IconStyle.Filled, size = OwlexSize.ComposerAction)
-        OwlexMenu(plusOpen, { plusOpen = false }, plusMenu)
-    }
+    fun Plus() = RoundIconButton(Iconsax.Add, "Add photos, files and more", onAdd, style = IconStyle.Filled, size = OwlexSize.ComposerAction)
 
     @Composable
     fun Mic() = RoundIconButton(Iconsax.Microphone, "Dictate", { listen(send = false) }, style = IconStyle.Filled, size = OwlexSize.ComposerAction, tint = OwlexColors.IconMuted)
@@ -291,7 +358,7 @@ private fun Composer(
     fun Action() {
         when {
             busy -> CircleAction(Iconsax.StopBold, "Stop", OwlexColors.Primary, OwlexColors.OnPrimary, onStop)
-            value.isNotBlank() -> CircleAction(Iconsax.ArrowUp, "Send", OwlexColors.Accent, OwlexColors.OnAccent, onSend)
+            value.isNotBlank() || attachments.isNotEmpty() -> CircleAction(Iconsax.ArrowUp, "Send", OwlexColors.Accent, OwlexColors.OnAccent, onSend)
             else -> CircleAction(Iconsax.Sound, "Talk", OwlexColors.Primary, OwlexColors.OnPrimary) { listen(send = true) }
         }
     }
@@ -308,6 +375,19 @@ private fun Composer(
             .padding(OwlexSpace.xs)
     ) {
         if (expanded) {
+            if (attachments.isNotEmpty()) {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .horizontalScroll(rememberScrollState())
+                        .padding(start = OwlexSpace.xs, end = OwlexSpace.xs, top = OwlexSpace.xs),
+                    horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
+                ) {
+                    attachments.forEach { a ->
+                        AttachmentTile(a, 76.dp, onRemove = { onRemove(a) }, onClick = { openAttachment(context, a) })
+                    }
+                }
+            }
             Box(Modifier.fillMaxWidth().padding(start = OwlexSpace.md, end = OwlexSpace.md, top = OwlexSpace.md, bottom = OwlexSpace.sm).heightIn(min = 26.dp)) {
                 if (value.isEmpty()) Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 field(Modifier.fillMaxWidth(), value, onValueChange)
