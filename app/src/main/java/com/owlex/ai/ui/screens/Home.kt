@@ -39,6 +39,8 @@ fun HomeScreen(
     onOpen: (Place) -> Unit,
     onOpenTerminal: (LinuxEnv.Env) -> Unit,
     onOpenBrowser: (envKey: String, url: String?) -> Unit,
+    /** The locked view of what Owly runs in the project's Linux [envKey]. */
+    onOpenModelTerminal: (envKey: String) -> Unit,
     updateState: UpdateManager.State,
     onInstallUpdate: () -> Unit
 ) {
@@ -69,15 +71,24 @@ fun HomeScreen(
     ) {
         key(target) {
             val openDrawer = { scope.launch { drawer.open() }; Unit }
-            val plusMenu = listOf(
-                MenuEntry(Iconsax.MessageText, "New chat", onClick = ::newChat),
-                MenuEntry(Iconsax.Folder, "Projects") { onOpen(Place.Projects) },
-                MenuEntry(Iconsax.Terminal, "Terminal") { onOpen(Place.Terminal) }
-            )
             if (target.startsWith("p:")) {
-                ProjectChat(target.substring(2), openDrawer, plusMenu, onOpenTerminal, onOpenBrowser, onGone = ::newChat, onOpen = onOpen)
+                // The + sheet of a project: its own terminal and browser.
+                val id = target.substring(2)
+                val terms by LinuxEnv.modelTerms.collectAsState()
+                val projects by Projects.list.collectAsState()
+                val states by Projects.states.collectAsState()
+                val env = projects.firstOrNull { it.id == id }?.takeIf { states[id] == Projects.State.Ready }?.let(Projects::envOf)
+                val owlyRunning = env != null && terms[env.key]?.running == true
+                val plusMenu = if (env == null) emptyList() else listOf(
+                    MenuEntry(Iconsax.Terminal, "Terminal", busy = owlyRunning) {
+                        // While Owly runs a command there, it opens on Owly's work, locked.
+                        if (terms[env.key]?.running == true) onOpenModelTerminal(env.key) else onOpenTerminal(env)
+                    },
+                    MenuEntry(Iconsax.Global, "Browser") { onOpenBrowser(env.key, null) }
+                )
+                ProjectChat(id, openDrawer, plusMenu, onOpenTerminal, onOpenBrowser, onGone = ::newChat, onOpen = onOpen)
             } else {
-                PlainChat(target.substring(2), openDrawer, plusMenu, onGone = ::newChat, onOpen = onOpen)
+                PlainChat(target.substring(2), openDrawer, emptyList(), onGone = ::newChat, onOpen = onOpen)
             }
         }
     }
@@ -156,8 +167,6 @@ private fun ProjectChat(
         emptyTitle = "What should we build\nin ${project.name}?",
         placeholder = "Ask about ${project.name}",
         menu = listOfNotNull(
-            env?.let { e -> MenuEntry(Iconsax.Terminal, "Terminal") { onOpenTerminal(e) } },
-            MenuEntry(Iconsax.Global, "Preview") { onOpenBrowser("project-${project.id}", null) },
             MenuEntry(Iconsax.Document, "Rename") { renaming = true },
             MenuEntry(Iconsax.Trash, "Delete project", danger = true) { deleting = true }
         ),

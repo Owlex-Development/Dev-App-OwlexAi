@@ -307,7 +307,8 @@ fun RowDivider(inset: Dp = OwlexSpace.md) {
 // ---------------------------------------------------------------------------------------
 
 /** One entry of an [OwlexMenu]. */
-data class MenuEntry(val icon: ImageVector, val label: String, val danger: Boolean = false, val onClick: () -> Unit)
+/** An entry of a menu or sheet; [busy] marks one Owly is using now (a blinking dot). */
+data class MenuEntry(val icon: ImageVector, val label: String, val danger: Boolean = false, val busy: Boolean = false, val onClick: () -> Unit)
 
 /** The rounded white popup menu of the "more" button. */
 @Composable

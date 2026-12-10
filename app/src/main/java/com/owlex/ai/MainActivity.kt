@@ -108,15 +108,11 @@ class MainActivity : ComponentActivity() {
                                 when (place) {
                                     Place.Projects -> open(Screen.Projects)
                                     Place.Linux -> open(Screen.Linux)
-                                    Place.Terminal -> {
-                                        // While Owly runs a command, the terminal opens locked on its work.
-                                        val busy = LinuxEnv.modelTerms.value.values.firstOrNull { it.running }
-                                        if (busy != null) { modelTermKey = busy.env.key; open(Screen.ModelTerminal) }
-                                        else { terminalEnv = null; open(Screen.Terminal) }
-                                    }
+                                    // The drawer's terminal and browser stand on their own: the Linux
+                                    // in use, not a project's (a project's are in its + sheet).
+                                    Place.Terminal -> { terminalEnv = null; open(Screen.Terminal) }
                                     Place.Browser -> {
-                                        // The browser of the project on screen, else of the Linux in use.
-                                        browserEnv = target.takeIf { it.startsWith("p:") }?.let { "project-" + it.substring(2) }
+                                        browserEnv = null
                                         browserUrl = null
                                         open(Screen.Browser)
                                     }
@@ -125,6 +121,7 @@ class MainActivity : ComponentActivity() {
                             },
                             onOpenTerminal = { env -> terminalEnv = env; open(Screen.Terminal) },
                             onOpenBrowser = { key, url -> browserEnv = key; browserUrl = url; open(Screen.Browser) },
+                            onOpenModelTerminal = { key -> modelTermKey = key; open(Screen.ModelTerminal) },
                             updateState = updateState,
                             onInstallUpdate = ::installUpdate
                         )

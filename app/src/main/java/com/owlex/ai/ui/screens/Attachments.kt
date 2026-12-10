@@ -218,7 +218,15 @@ fun AddContextSheet(
                             entry.label, icon = entry.icon,
                             titleColor = if (entry.danger) OwlexColors.Error else OwlexColors.TextPrimary,
                             onClick = { onDismiss(); entry.onClick() }
-                        ) { Icon(Iconsax.ArrowRight, null, Modifier.size(18.dp), tint = OwlexColors.IconMuted) }
+                        ) {
+                            if (entry.busy) {
+                                BlinkingDot()
+                                Spacer(Modifier.size(6.dp))
+                                Text("Owly", style = OwlexType.Hint, color = OwlexColors.TextSecondary)
+                                Spacer(Modifier.size(OwlexSpace.xs))
+                            }
+                            Icon(Iconsax.ArrowRight, null, Modifier.size(18.dp), tint = OwlexColors.IconMuted)
+                        }
                     }
                 }
             }

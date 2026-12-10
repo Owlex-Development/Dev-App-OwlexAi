@@ -69,8 +69,6 @@ fun DrawerContent(
 ) {
     val chats by Chats.list.collectAsState()
     val projects by Projects.list.collectAsState()
-    val terms by LinuxEnv.modelTerms.collectAsState()
-    val modelBusy = terms.values.any { it.running }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
 
@@ -110,7 +108,7 @@ fun DrawerContent(
                 item { DrawerRow(Iconsax.MessageText, "Chats", current.startsWith("c:")) { onNewChat() } }
                 item { DrawerRow(Iconsax.Folder, "Projects", false) { onOpen(Place.Projects) } }
                 item { DrawerRow(Iconsax.Driver, "Linux", false) { onOpen(Place.Linux) } }
-                item { DrawerRow(Iconsax.Terminal, "Terminal", false, busy = modelBusy) { onOpen(Place.Terminal) } }
+                item { DrawerRow(Iconsax.Terminal, "Terminal", false) { onOpen(Place.Terminal) } }
                 item { DrawerRow(Iconsax.Global, "Browser", false) { onOpen(Place.Browser) } }
                 item { DrawerRow(Iconsax.Setting, "Settings", false) { onOpen(Place.Settings) } }
                 when (updateState) {
