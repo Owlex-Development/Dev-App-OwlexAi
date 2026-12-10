@@ -118,6 +118,7 @@ class ChatController(
             (if (recent.isNotEmpty()) " Their recent messages: \"$recent\"." else "") +
             " They most likely speak the same language again: write it in that language and script. " +
             "Use another language only when it is clearly spoken in the recording; never guess one from a few unclear sounds."
+    }
 
     fun send(text: String, model: Gemini.Model?, attachments: List<Attachment> = emptyList(), voice: Boolean = false) {
         if (busy) return
