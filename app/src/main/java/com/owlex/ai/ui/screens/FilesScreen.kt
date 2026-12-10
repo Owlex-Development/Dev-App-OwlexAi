@@ -401,6 +401,9 @@ fun FilesScreen(envKey: String?, onBack: () -> Unit) {
         if (file == null) PathSteps(dir) { dir = it; entries = null }
         Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Divider))
 
+        // A copy for this frame: the list below is laid out later, when [entries] may
+        // already be empty for the next folder.
+        val shown = entries
         Box(Modifier.weight(1f).fillMaxWidth()) {
             when {
                 env == null -> Empty("No Linux to look in", "Install a Linux, or open a project, first.")
@@ -416,10 +419,10 @@ fun FilesScreen(envKey: String?, onBack: () -> Unit) {
                     onExtract = ::extract,
                     onOpenElsewhere = { handOver(context, file, send = false) }
                 )
-                entries == null -> {}
-                entries!!.isEmpty() -> Empty("This folder is empty", "Use ⋮ to make a file or a folder here.")
+                shown == null -> {}
+                shown.isEmpty() -> Empty("This folder is empty", "Use ⋮ to make a file or a folder here.")
                 else -> LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(vertical = OwlexSpace.xs)) {
-                    items(entries!!, key = { it.path }) { e ->
+                    items(shown, key = { it.path }) { e ->
                         var rowMenu by remember { mutableStateOf(false) }
                         Box {
                             FileRow(e, onClick = { open(e) }, onLongClick = { rowMenu = true })
