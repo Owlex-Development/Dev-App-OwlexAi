@@ -1,5 +1,11 @@
 package com.owlex.ai.ui.screens
 
+import androidx.compose.foundation.shape.RoundedCornerShape
+
+import androidx.compose.ui.semantics.contentDescription
+
+import androidx.compose.ui.semantics.semantics
+
 import android.net.Uri
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.compose.foundation.horizontalScroll
@@ -361,7 +367,7 @@ private fun Composer(
     @Composable
     fun Action() {
         when {
-            busy -> CircleAction(Iconsax.StopBold, "Stop", OwlexColors.Primary, OwlexColors.OnPrimary, onStop)
+            busy -> CircleAction(null, "Stop", OwlexColors.Primary, OwlexColors.OnPrimary, onStop)
             value.isNotBlank() || attachments.isNotEmpty() -> CircleAction(Iconsax.ArrowUp, "Send", OwlexColors.Accent, OwlexColors.OnAccent, onSend)
             else -> CircleAction(Iconsax.Sound, "Talk", OwlexColors.Primary, OwlexColors.OnPrimary) { listen(send = true) }
         }
@@ -436,11 +442,20 @@ private fun Composer(
 
 /** A round button filled with [container]: send, stop or talk. */
 @Composable
-private fun CircleAction(icon: ImageVector, description: String, container: Color, tint: Color, onClick: () -> Unit) {
+private fun CircleAction(icon: ImageVector?, description: String, container: Color, tint: Color, onClick: () -> Unit) {
     Box(
-        Modifier.size(OwlexSize.SendButton).clip(CircleShape).background(container).clickable(onClick = onClick),
+        Modifier
+            .size(OwlexSize.SendButton)
+            .clip(CircleShape)
+            .background(container)
+            .clickable(onClick = onClick)
+            .semantics { contentDescription = description },
         contentAlignment = Alignment.Center
-    ) { Icon(icon, description, Modifier.size(20.dp), tint = tint) }
+    ) {
+        // No icon: the stop sign, a plain rounded square (the icon set's one has a seam).
+        if (icon == null) Box(Modifier.size(14.dp).clip(RoundedCornerShape(3.dp)).background(tint))
+        else Icon(icon, null, Modifier.size(20.dp), tint = tint)
+    }
 }
 
 /** One line about a model, from its id. */
