@@ -26,7 +26,9 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -136,17 +138,28 @@ fun AttachmentTile(a: Attachment, size: Dp, onRemove: (() -> Unit)? = null, onCl
             }
         }
         if (onRemove != null) {
+            // A small round x, inside a much larger touch area: the whole top-right corner.
             Box(
                 Modifier
                     .align(Alignment.TopEnd)
-                    .padding(4.dp)
-                    .size(22.dp)
-                    .clip(CircleShape)
-                    .background(Color.Black.copy(alpha = 0.75f))
-                    .clickable(onClick = onRemove),
-                contentAlignment = Alignment.Center
+                    .size(minOf(size * 0.6f, 48.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = null,
+                        onClick = onRemove
+                    ),
+                contentAlignment = Alignment.TopEnd
             ) {
-                Icon(Iconsax.Add, "Remove ${a.name}", Modifier.size(14.dp).rotate(45f), tint = Color.White)
+                Box(
+                    Modifier
+                        .padding(5.dp)
+                        .size(24.dp)
+                        .clip(CircleShape)
+                        .background(Color.Black.copy(alpha = 0.75f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Iconsax.Add, "Remove ${a.name}", Modifier.size(15.dp).rotate(45f), tint = Color.White)
+                }
             }
         }
     }

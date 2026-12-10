@@ -214,7 +214,11 @@ fun ChatScreen(
                 onStop = { chat?.stop() },
                 onAdd = { adding = true },
                 attachments = pending,
-                onRemove = { a -> pending.remove(a); Attachments.delete(listOf(a)) },
+                onRemove = { a ->
+                    pending.remove(a)
+                    AppLog.i("Attachments", "Removed ${a.name} before sending")
+                    Attachments.delete(listOf(a))
+                },
                 modifier = Modifier.padding(start = OwlexSpace.sm, end = OwlexSpace.sm, bottom = OwlexSpace.xs)
             )
         }
@@ -384,7 +388,7 @@ private fun Composer(
                     horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
                 ) {
                     attachments.forEach { a ->
-                        AttachmentTile(a, 76.dp, onRemove = { onRemove(a) }, onClick = { openAttachment(context, a) })
+                        AttachmentTile(a, 76.dp, onRemove = { onRemove(a) })
                     }
                 }
             }

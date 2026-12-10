@@ -178,7 +178,22 @@ object LogUploader {
     private fun put(filePath: String, text: String): Boolean =
         put(filePath, text.toByteArray(), "Log from ${Build.MANUFACTURER} ${Build.MODEL}")
 
-    private fun put(filePath: String, bytes: ByteArray, message: String): Boolean = try {
+    /**
+     * Two writes to the repository at the same moment (the log and a picture) clash on
+     * GitHub (409): the later one is tried again.
+     */
+    private fun put(filePath: String, bytes: ByteArray, message: String): Boolean {
+        repeat(3) { attempt ->
+            when (putOnce(filePath, bytes, message)) {
+                200, 201 -> return true
+                409, 422 -> Thread.sleep(1500L * (attempt + 1))
+                else -> return false
+            }
+        }
+        return false
+    }
+
+    private fun putOnce(filePath: String, bytes: ByteArray, message: String): Int = try {
         val api = api(filePath)
         val body = JSONObject()
             .put("message", message)
@@ -191,19 +206,17 @@ object LogUploader {
             outputStream.use { it.write(body.toString().toByteArray()) }
         }
         val code = connection.responseCode
-        if (code == 200 || code == 201) {
-            true
-        } else {
+        if (code != 200 && code != 201) {
             val error = connection.errorStream?.bufferedReader()?.use { it.readText() }.orEmpty().take(200)
             // Logged to logcat only: writing it to the app log would trigger another upload.
             android.util.Log.w(TAG, "Upload failed: HTTP $code $error")
             _status.value = "Upload failed: HTTP $code"
-            false
         }
+        code
     } catch (e: Exception) {
         android.util.Log.w(TAG, "Upload failed", e)
         _status.value = "Upload failed: ${e.message ?: e.javaClass.simpleName}"
-        false
+        -1
     }
 
     /** The file's current blob sha, needed to overwrite it; null when it does not exist yet. */
