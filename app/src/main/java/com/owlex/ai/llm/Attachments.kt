@@ -17,6 +17,7 @@ import java.util.UUID
 /** A file attached to a message: a picture or a document, kept in the app's own folder. */
 data class Attachment(val path: String, val name: String, val mime: String, val size: Long) {
     val isImage: Boolean get() = mime.startsWith("image/")
+    val isAudio: Boolean get() = mime.startsWith("audio/")
     val file: File get() = File(path)
 
     /** "PDF", "TXT", "PNG": the kind of file, as a tile shows it. */
@@ -51,6 +52,15 @@ object Attachments {
         "js", "ts", "jsx", "tsx", "kt", "kts", "java", "py", "rb", "php", "pl", "sh", "bash", "c", "h", "cpp",
         "hpp", "cc", "cs", "go", "rs", "swift", "sql", "gradle", "properties", "env", "conf", "srt", "vue", "dart", "lua", "r"
     )
+
+    /** A new file for a voice message, in the attachments folder. */
+    fun newVoiceFile(): File {
+        val folder = File(dir, UUID.randomUUID().toString().take(12)).apply { mkdirs() }
+        return File(folder, "voice-${System.currentTimeMillis()}.aac")
+    }
+
+    /** The recorded voice message [file] as an attachment. */
+    fun voice(file: File): Attachment = Attachment(file.path, file.name, "audio/aac", file.length())
 
     /** A new file for the camera to write a photo to, and its address for the camera app. */
     fun cameraTarget(): Pair<File, Uri> {
@@ -147,7 +157,7 @@ object Attachments {
     fun partsOf(a: Attachment): List<JSONObject> {
         if (!a.file.exists()) return listOf(JSONObject().put("text", "(The attached file ${a.name} is no longer on the phone.)"))
         return when {
-            a.isImage || a.mime == "application/pdf" -> listOf(
+            a.isImage || a.isAudio || a.mime == "application/pdf" -> listOf(
                 JSONObject().put("text", "Attached: ${a.name}"),
                 JSONObject().put(
                     "inlineData",
@@ -168,6 +178,8 @@ object Attachments {
     /** About how many tokens [a] costs the model, for the free limit. */
     fun tokensOf(a: Attachment): Int = when {
         a.isImage -> 260
+        // About 32 tokens a second; a voice note is about 8 KB a second.
+        a.isAudio -> maxOf(100, (a.size / 250).toInt())
         a.mime == "application/pdf" -> maxOf(260, (a.size / 12).toInt())
         isText(a) -> (minOf(a.size, MAX_TEXT.toLong()) / 3).toInt()
         else -> 30

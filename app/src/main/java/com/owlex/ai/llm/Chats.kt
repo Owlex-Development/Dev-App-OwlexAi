@@ -39,7 +39,9 @@ data class ChatMessage(
     /** While waiting: why (Google busy, trying again). Not saved. */
     val status: String? = null,
     /** Pictures and documents the user attached to this message. */
-    val attachments: List<Attachment> = emptyList()
+    val attachments: List<Attachment> = emptyList(),
+    /** Said, not typed: shown with a mic, its recording (if any) plays when tapped. */
+    val voice: Boolean = false
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -74,9 +76,39 @@ class ChatController(
         scope.launch(Dispatchers.IO) { runCatching { ChatStore.write(file, snapshot) }.onFailure { AppLog.e(TAG, "$name: could not save the chat", it) } }
     }
 
-    fun send(text: String, model: Gemini.Model?, attachments: List<Attachment> = emptyList()) {
+    /**
+     * Sends a recorded voice message: Google writes down what was said, which is the message
+     * Owly answers; the recording stays with it, to play back.
+     */
+    fun sendVoice(audio: Attachment, model: Gemini.Model?) {
         if (busy) return
-        messages += ChatMessage(System.nanoTime(), fromUser = true, text = text, attachments = attachments)
+        if (model == null) { send("", null); return }
+        val id = System.nanoTime()
+        messages += ChatMessage(id, fromUser = true, text = "", attachments = listOf(audio), voice = true, status = "Writing down what you said…")
+        job = scope.launch {
+            busy = true
+            val text = try {
+                Gemini.transcribe(model.id, audio)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                AppLog.w(TAG, "$name: could not write down a voice message: ${e.message}")
+                null
+            }
+            update(id) { it.copy(text = text ?: "(voice message)", status = null) }
+            AppLog.i("Chat", "$name · user (voice, ${audio.size / 1024} KB): ${text ?: "not written down"}")
+            save()
+            busy = false
+            reply(model)
+        }
+    }
+
+    /** Writes down a recording, for the user to edit before sending. */
+    suspend fun transcribe(audio: Attachment, model: Gemini.Model): String = Gemini.transcribe(model.id, audio)
+
+    fun send(text: String, model: Gemini.Model?, attachments: List<Attachment> = emptyList(), voice: Boolean = false) {
+        if (busy) return
+        messages += ChatMessage(System.nanoTime(), fromUser = true, text = text, attachments = attachments, voice = voice)
         AppLog.i("Chat", "$name · user: $text" + if (attachments.isEmpty()) "" else " [attached: ${attachments.joinToString { it.name }}]")
         // In a project, the files are also put in its Linux, where Owly's commands can use them.
         linux()?.let { env ->
@@ -107,11 +139,13 @@ class ChatController(
      */
     private fun history(): List<Turn> {
         // Only the newest attachments are sent again with each request: older ones are named.
-        val withFiles = messages.filter { it.fromUser && it.attachments.isNotEmpty() }.takeLast(3).map { it.id }.toSet()
+        // A voice message goes as its written words: its recording is not sent again.
+        val withFiles = messages.filter { it.fromUser && !it.voice && it.attachments.isNotEmpty() }.takeLast(3).map { it.id }.toSet()
         val inLinux = linux() != null
         val turns = messages.filter { !it.note && !it.streaming }.map {
             when {
                 it.tool -> Turn("user", "Output of your command:\n" + it.text)
+                it.fromUser && it.voice -> Turn("user", it.text)
                 it.fromUser -> {
                     val names = it.attachments.joinToString { a -> a.name }
                     val where = if (inLinux && it.attachments.isNotEmpty()) {

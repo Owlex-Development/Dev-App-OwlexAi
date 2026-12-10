@@ -1,5 +1,13 @@
 package com.owlex.ai.ui.screens
 
+import androidx.compose.runtime.DisposableEffect
+
+import androidx.core.content.ContextCompat
+
+import android.content.pm.PackageManager
+
+import android.Manifest
+
 import androidx.compose.foundation.shape.RoundedCornerShape
 
 import androidx.compose.ui.semantics.contentDescription
@@ -172,6 +180,66 @@ fun ChatScreen(
         else file?.delete()
     }
 
+    // Voice: a recording for a voice message, and the live voice chat.
+    val recorder = remember { VoiceRecorder(context) }
+    var voiceMode by remember { mutableStateOf(VoiceMode.Off) }
+    var voiceWorking by remember { mutableStateOf(false) }
+    val levels = remember { mutableStateListOf<Float>() }
+    var live by remember { mutableStateOf(false) }
+    var afterGrant by remember { mutableStateOf<(() -> Unit)?>(null) }
+    val askMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) afterGrant?.invoke()
+        else Toast.makeText(context, "OwlexAi needs the microphone for voice", Toast.LENGTH_SHORT).show()
+        afterGrant = null
+    }
+    fun withMic(action: () -> Unit) {
+        if (ContextCompat.checkSelfPermission(context, Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) action()
+        else { afterGrant = action; askMic.launch(Manifest.permission.RECORD_AUDIO) }
+    }
+    fun startRecording() = withMic {
+        VoicePlayer.stop()
+        levels.clear()
+        if (recorder.start(Attachments.newVoiceFile())) voiceMode = VoiceMode.Recording
+        else Toast.makeText(context, "Could not use the microphone", Toast.LENGTH_SHORT).show()
+    }
+    fun cancelRecording() {
+        recorder.release()
+        recorder.file?.delete()
+        voiceMode = VoiceMode.Off
+    }
+    fun recorded(): java.io.File? = if (voiceMode == VoiceMode.Recording) recorder.stop() else recorder.file?.takeIf { it.length() > 0 }
+    fun sendRecording() {
+        val c = chat ?: return
+        if (c.busy) { Toast.makeText(context, "Wait for Owly to finish", Toast.LENGTH_SHORT).show(); return }
+        val file = recorded()
+        voiceMode = VoiceMode.Off
+        if (file == null) { Toast.makeText(context, "Nothing was recorded", Toast.LENGTH_SHORT).show(); return }
+        c.sendVoice(Attachments.voice(file), model)
+    }
+    fun recordingToText() {
+        val c = chat ?: return
+        val m = model ?: run { Toast.makeText(context, "Pick a model first", Toast.LENGTH_SHORT).show(); return }
+        val file = recorded() ?: run { cancelRecording(); return }
+        voiceMode = VoiceMode.Stopped
+        voiceWorking = true
+        scope.launch {
+            val text = runCatching { c.transcribe(Attachments.voice(file), m) }
+                .onFailure { Toast.makeText(context, "Could not write it down: ${it.message}", Toast.LENGTH_SHORT).show() }
+                .getOrNull()
+            voiceWorking = false
+            if (text != null) {
+                input = listOf(input.trim(), text).filter { it.isNotEmpty() }.joinToString(" ")
+                file.delete()
+                voiceMode = VoiceMode.Off
+            }
+        }
+    }
+    RecordingLevels(recorder, voiceMode == VoiceMode.Recording) { level ->
+        levels += level
+        if (levels.size > 120) levels.removeAt(0)
+    }
+    DisposableEffect(Unit) { onDispose { recorder.release(); VoicePlayer.stop() } }
+
     fun send() {
         val text = input.trim()
         if (chat == null || (text.isEmpty() && pending.isEmpty()) || chat.busy) return
@@ -181,6 +249,7 @@ fun ChatScreen(
         chat.send(text, model, files)
     }
 
+    Box(Modifier.fillMaxSize()) {
     Column(
         Modifier
             .fillMaxSize()
@@ -208,7 +277,18 @@ fun ChatScreen(
                 else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { chat.regenerate(model) })
             }
         }
-        if (blocker == null) {
+        if (blocker == null && voiceMode != VoiceMode.Off) {
+            RecordingBar(
+                levels = levels,
+                recording = voiceMode == VoiceMode.Recording,
+                working = voiceWorking,
+                onCancel = ::cancelRecording,
+                onStop = { recorder.stop(); voiceMode = VoiceMode.Stopped },
+                onToText = ::recordingToText,
+                onSend = ::sendRecording,
+                modifier = Modifier.padding(start = OwlexSpace.sm, end = OwlexSpace.sm, bottom = OwlexSpace.xs)
+            )
+        } else if (blocker == null) {
             Composer(
                 value = input,
                 onValueChange = { input = it },
@@ -219,6 +299,8 @@ fun ChatScreen(
                 busy = chat?.busy == true,
                 onStop = { chat?.stop() },
                 onAdd = { adding = true },
+                onMic = ::startRecording,
+                onTalk = { if (chat != null) withMic { live = true } },
                 attachments = pending,
                 onRemove = { a ->
                     pending.remove(a)
@@ -228,6 +310,9 @@ fun ChatScreen(
                 modifier = Modifier.padding(start = OwlexSpace.sm, end = OwlexSpace.sm, bottom = OwlexSpace.xs)
             )
         }
+    }
+
+    if (live && chat != null) LiveVoice(chat, model) { live = false }
     }
 
     if (picking) ModelSheet(onDismiss = { picking = false }, onOpenSettings = { picking = false; onOpenSettings() })
@@ -256,6 +341,8 @@ fun ChatScreen(
         )
     }
 }
+
+private enum class VoiceMode { Off, Recording, Stopped }
 
 /** "Gemini Flash-Lite" → "Flash-Lite", as the composer shows it. */
 private fun shortName(model: Gemini.Model): String = model.name.removePrefix("Gemini ").ifBlank { model.name }
@@ -301,6 +388,8 @@ private fun Composer(
     busy: Boolean,
     onStop: () -> Unit,
     onAdd: () -> Unit,
+    onMic: () -> Unit,
+    onTalk: () -> Unit,
     attachments: List<Attachment>,
     onRemove: (Attachment) -> Unit,
     modifier: Modifier = Modifier
@@ -361,7 +450,7 @@ private fun Composer(
     fun Plus() = RoundIconButton(Iconsax.Add, "Add photos, files and more", onAdd, style = IconStyle.Filled, size = OwlexSize.ComposerAction)
 
     @Composable
-    fun Mic() = RoundIconButton(Iconsax.Microphone, "Dictate", { listen(send = false) }, style = IconStyle.Filled, size = OwlexSize.ComposerAction, tint = OwlexColors.IconMuted)
+    fun Mic() = RoundIconButton(Iconsax.Microphone, "Record a voice message", onMic, style = IconStyle.Filled, size = OwlexSize.ComposerAction, tint = OwlexColors.IconMuted)
 
     /** Stop while busy, send once there is text, otherwise the black voice button. */
     @Composable
@@ -369,7 +458,7 @@ private fun Composer(
         when {
             busy -> CircleAction(null, "Stop", OwlexColors.Primary, OwlexColors.OnPrimary, onStop)
             value.isNotBlank() || attachments.isNotEmpty() -> CircleAction(Iconsax.ArrowUp, "Send", OwlexColors.Accent, OwlexColors.OnAccent, onSend)
-            else -> CircleAction(Iconsax.Sound, "Talk", OwlexColors.Primary, OwlexColors.OnPrimary) { listen(send = true) }
+            else -> CircleAction(Iconsax.Sound, "Talk with Owly", OwlexColors.Primary, OwlexColors.OnPrimary, onTalk)
         }
     }
 

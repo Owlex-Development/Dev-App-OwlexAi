@@ -216,6 +216,7 @@ private fun shownText(text: String): String {
 private fun UserMessage(message: ChatMessage) {
     val text = message.text
     val context = LocalContext.current
+    if (message.voice) { VoiceBubble(message); return }
     Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.End) {
         // Attached pictures and documents, above the words, as square tiles.
         if (message.attachments.isNotEmpty()) {
@@ -228,6 +229,37 @@ private fun UserMessage(message: ChatMessage) {
             if (text.isNotEmpty()) Spacer(Modifier.height(OwlexSpace.xs))
         }
         if (text.isNotEmpty()) UserBubble(text)
+    }
+}
+
+/** A voice message: a microphone and the words that were said. A tap plays the recording. */
+@Composable
+private fun VoiceBubble(message: ChatMessage) {
+    val audio = message.attachments.firstOrNull()
+    val playing = audio != null && VoicePlayer.playing == audio.path
+    BoxWithConstraints(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
+        Row(
+            Modifier
+                .widthIn(max = maxWidth * 0.82f)
+                .clip(OwlexRadius.BubbleShape)
+                .background(OwlexColors.UserBubble)
+                .clickable(enabled = audio != null) { audio?.let { VoicePlayer.toggle(it.path) } }
+                .padding(horizontal = OwlexSpace.md, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
+        ) {
+            Icon(
+                if (playing) Iconsax.VolumeHigh else Iconsax.Microphone,
+                contentDescription = if (playing) "Playing" else "Voice message",
+                Modifier.size(18.dp),
+                tint = OwlexColors.TextPrimary
+            )
+            Text(
+                message.status ?: message.text,
+                style = OwlexType.Body,
+                color = if (message.status != null) OwlexColors.TextSecondary else OwlexColors.TextPrimary
+            )
+        }
     }
 }
 

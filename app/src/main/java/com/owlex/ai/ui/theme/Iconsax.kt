@@ -291,6 +291,31 @@ object Iconsax {
         )
     }
 
+    /** iconsax linear `volume-high` */
+    val VolumeHigh: ImageVector by lazy {
+        icon(
+            "VolumeHigh",
+            p("M2 10v4c0 2 1 3 3 3h1.43c.37 0 .74.11 1.06.3l2.92 1.83c2.52 1.58 4.59.43 4.59-2.54V7.41c0-2.98-2.07-4.12-4.59-2.54L7.49 6.7c-.32.19-.69.3-1.06.3H5c-2 0-3 1-3 3Z", stroke = true),
+            p("M18 8a6.66 6.66 0 0 1 0 8M19.83 5.5a10.83 10.83 0 0 1 0 13", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `volume-slash` */
+    val VolumeSlash: ImageVector by lazy {
+        icon(
+            "VolumeSlash",
+            p("M15 8.37v-.96c0-2.98-2.07-4.12-4.59-2.54L7.49 6.7c-.32.19-.69.3-1.06.3H5c-2 0-3 1-3 3v4c0 2 1 3 3 3h2M10.41 19.13c2.52 1.58 4.59.43 4.59-2.54v-3.64M18.81 9.42c.9 2.15.63 4.66-.81 6.58M21.15 7.8a10.82 10.82 0 0 1-1.32 10.7M22 2 2 22", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `text` */
+    val TextIcon: ImageVector by lazy {
+        icon(
+            "TextIcon",
+            p("M2.67 7.17V5.35c0-1.15.93-2.07 2.07-2.07h14.52c1.15 0 2.07.93 2.07 2.07v1.82M12 20.72V4.11M8.06 20.72h7.88", stroke = true, round = true)
+        )
+    }
+
     /** iconsax linear `sun-1` */
     val Sun: ImageVector by lazy {
         icon(

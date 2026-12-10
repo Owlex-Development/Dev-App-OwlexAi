@@ -178,6 +178,21 @@ object Gemini {
         )
     }
 
+    /** What was said in [audio], written down in its own language, by [modelId]. */
+    suspend fun transcribe(modelId: String, audio: Attachment): String {
+        var text = ""
+        generate(
+            modelId,
+            listOf(
+                Turn("system", "Write down exactly what is said in the recording, in the language it is spoken in. " +
+                    "Reply with the words only: no quotes, no notes, no translation. If nothing is said, reply with nothing."),
+                Turn("user", "", listOf(audio))
+            ),
+            0f, { false }, { text = it }
+        )
+        return text.trim()
+    }
+
     /**
      * Writes the reply to [turns] with [modelId], streaming: [onText] gets the whole reply so
      * far; it ends early when [stopWhen] says so. Returns a short line about it.

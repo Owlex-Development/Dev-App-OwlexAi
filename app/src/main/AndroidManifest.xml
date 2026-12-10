@@ -3,9 +3,17 @@
 
     <!-- Update checks and downloads from GitHub releases. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Voice messages and live voice chat. -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
     <!-- Lets this app hand a downloaded update to the system package installer. The
          installation itself is done by that installer (or another one the user picks). -->
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- The phone's speech recognizer and voice, for live voice chat. -->
+    <queries>
+        <intent><action android:name="android.speech.RecognitionService" /></intent>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
 
     <application
         android:networkSecurityConfig="@xml/network_security"
