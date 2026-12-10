@@ -333,7 +333,7 @@ object Mcp {
         if (!file.exists()) return emptyList()
         val a = JSONArray(file.readText())
         return (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
-            McpServer(
+            val saved = McpServer(
                 id = o.getString("id"),
                 name = o.getString("name"),
                 brand = o.optString("brand", "Mcp"),
@@ -345,6 +345,8 @@ object Mcp {
                 header = o.optString("header").ifEmpty { null },
                 prefix = o.optString("prefix")
             )
+            // One from the list always runs as the list now says (fixes reach old ones too).
+            saved.catalog?.let { e -> saved.copy(url = e.url, command = e.command, runtime = e.runtime) } ?: saved
         }
     }
 

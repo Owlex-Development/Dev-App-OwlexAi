@@ -98,7 +98,8 @@ object McpCatalog {
         Entry(
             "duckduckgo", "DuckDuckGo", "DuckDuckGo",
             "Search the web and read pages, free and with no key",
-            command = "uvx duckduckgo-mcp-server", runtime = Runtime.Uv
+            // With its browser backend: Chrome's TLS fingerprint, or DuckDuckGo blocks the searches.
+            command = "uvx --from 'duckduckgo-mcp-server[browser]' duckduckgo-mcp-server", runtime = Runtime.Uv
         ),
         Entry(
             "git", "Git", "Git",

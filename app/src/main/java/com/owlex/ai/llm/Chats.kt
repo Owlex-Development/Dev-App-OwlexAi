@@ -393,7 +393,7 @@ class ChatController(
             offered == null -> McpResult("There is no tool named \"$name\". Use one of: ${tools.joinToString { it.fullName }.take(1500)}", true)
             else -> Mcp.call(offered, connectorsLinux(), arguments)
         }
-        AppLog.log(if (result.isError) "W" else "I", "Chat", "$name · tool ${offered?.fullName ?: name}${if (result.isError) " failed" else ""}:\n${forModel(result.text, 1500)}")
+        AppLog.log(if (result.isError) "W" else "I", "Chat", "${this.name} · tool ${offered?.fullName ?: name}${if (result.isError) " failed" else ""}:\n${forModel(result.text, 1500)}")
         update(id) {
             it.copy(
                 text = forModel(result.text, 6000), streaming = false,
