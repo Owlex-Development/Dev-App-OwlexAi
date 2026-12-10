@@ -288,13 +288,12 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
             ) {
                 ports.forEach { p -> Chip(":$p", { address = "/"; wanted = p; port = p }, selected = p == port) }
             }
-        } else {
-            Spacer(Modifier.height(OwlexSpace.xs))
         }
+        // A thin line under the bar, that fills while a page loads.
         if (port != null && progress < 100) {
-            LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth().height(2.dp), color = OwlexColors.Accent, trackColor = OwlexColors.Background)
+            LinearProgressIndicator(progress = { progress / 100f }, Modifier.fillMaxWidth().height(2.dp), color = OwlexColors.Accent, trackColor = OwlexColors.Divider)
         } else {
-            Spacer(Modifier.height(2.dp))
+            Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Divider))
         }
 
         Box(Modifier.weight(1f).fillMaxWidth().clipToBounds()) {
@@ -417,15 +416,6 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
                     },
                     onRelease = { if (webView === it) webView = null; it.destroy() },
                     modifier = Modifier.fillMaxSize().clipToBounds()
-                )
-                // A fog at the top and bottom edges, so the page slides under them softly.
-                Box(
-                    Modifier.align(Alignment.TopCenter).fillMaxWidth().height(OwlexSize.EdgeFade)
-                        .background(Brush.verticalGradient(listOf(OwlexColors.Background, OwlexColors.Background.copy(alpha = 0f))))
-                )
-                Box(
-                    Modifier.align(Alignment.BottomCenter).fillMaxWidth().height(OwlexSize.EdgeFade)
-                        .background(Brush.verticalGradient(listOf(OwlexColors.Background.copy(alpha = 0f), OwlexColors.Background)))
                 )
             }
         }

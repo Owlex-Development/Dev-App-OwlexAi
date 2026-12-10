@@ -179,13 +179,14 @@ object Gemini {
     }
 
     /** What was said in [audio], written down in its own language, by [modelId]. */
-    suspend fun transcribe(modelId: String, audio: Attachment): String {
+    suspend fun transcribe(modelId: String, audio: Attachment, hint: String? = null): String {
         var text = ""
         generate(
             modelId,
             listOf(
                 Turn("system", "Write down exactly what is said in the recording, in the language it is spoken in. " +
-                    "Reply with the words only: no quotes, no notes, no translation. If nothing is said, reply with nothing."),
+                    "Reply with the words only: no quotes, no notes, no translation. If nothing is said, reply with nothing." +
+                    (hint?.let { "\n\n$it" } ?: "")),
                 Turn("user", "", listOf(audio))
             ),
             0f, { false }, { text = it }

@@ -95,11 +95,12 @@ class VoiceRecorder(private val context: Context) {
     var file: File? = null
         private set
 
-    fun start(target: File): Boolean = try {
+    /** [echoFree] records as a call does, so what the phone itself plays is mostly not heard. */
+    fun start(target: File, echoFree: Boolean = false): Boolean = try {
         file = target
         @Suppress("DEPRECATION")
         val r = if (Build.VERSION.SDK_INT >= 31) MediaRecorder(context) else MediaRecorder()
-        r.setAudioSource(MediaRecorder.AudioSource.MIC)
+        r.setAudioSource(if (echoFree) MediaRecorder.AudioSource.VOICE_COMMUNICATION else MediaRecorder.AudioSource.MIC)
         r.setOutputFormat(MediaRecorder.OutputFormat.AAC_ADTS)
         r.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
         r.setAudioChannels(1)
@@ -352,7 +353,8 @@ fun LiveVoice(chat: ChatController, model: Gemini.Model?, onClose: () -> Unit) {
         }
     }
 
-    // Listen, send, wait for the answer, read it out, and again.
+    // Listen, send, wait for the answer, read it out (stopping as soon as you speak over
+    // it), and again.
     LaunchedEffect(paused) {
         if (paused) {
             recorder.release()
@@ -363,20 +365,14 @@ fun LiveVoice(chat: ChatController, model: Gemini.Model?, onClose: () -> Unit) {
             phase = LivePhase.Paused
             return@LaunchedEffect
         }
-        while (isActive) {
-            snapshotFlow { chat.busy || speaking }.first { !it }
-            val file = Attachments.newVoiceFile()
-            if (!recorder.start(file)) {
-                Toast.makeText(context, "Could not use the microphone", Toast.LENGTH_SHORT).show()
-                paused = true
-                return@LaunchedEffect
-            }
-            phase = LivePhase.Listening
+        var noise = 0.15f
+        // Follows the voice until it has been quiet for a while; true if something was said.
+        // [already] is when speech began, if it began before this (over Owly's voice).
+        suspend fun hear(already: Long): Boolean {
             val began = System.currentTimeMillis()
-            var spokeAt = 0L
-            var loudAt = 0L
-            var loudTime = 0L
-            var noise = 0.15f
+            var spokeAt = already
+            var loudAt = already
+            var loudTime = if (already != 0L) 300L else 0L
             while (true) {
                 delay(60)
                 val l = recorder.level()
@@ -394,8 +390,23 @@ fun LiveVoice(chat: ChatController, model: Gemini.Model?, onClose: () -> Unit) {
                 if (now - began > 90_000) break                            // a long one: send it
             }
             level = 0f
+            return loudTime >= 300
+        }
+        var interruptedAt = 0L
+        while (isActive) {
+            if (interruptedAt == 0L) {
+                snapshotFlow { chat.busy }.first { !it }
+                if (!recorder.start(Attachments.newVoiceFile(), echoFree = true)) {
+                    Toast.makeText(context, "Could not use the microphone", Toast.LENGTH_SHORT).show()
+                    paused = true
+                    return@LaunchedEffect
+                }
+            }
+            phase = LivePhase.Listening
+            val said = hear(interruptedAt)
+            interruptedAt = 0L
             val recorded = recorder.stop()
-            if (recorded == null || loudTime < 300) { recorded?.delete(); file.delete(); continue }
+            if (!said || recorded == null) { recorded?.delete(); recorder.file?.delete(); continue }
             phase = LivePhase.Thinking
             val before = chat.messages.size
             chat.sendVoice(Attachments.voice(recorded), model)
@@ -406,15 +417,32 @@ fun LiveVoice(chat: ChatController, model: Gemini.Model?, onClose: () -> Unit) {
             snapshotFlow { chat.busy }.first { !it }
             val reply = chat.messages.lastOrNull { !it.fromUser && !it.tool && !it.note }?.text?.let(::speakable).orEmpty()
             val engine = tts[0]
-            if (speakerOn && ttsReady && engine != null && reply.isNotEmpty()) {
-                val language = languageOf(context, reply)
-                engine.language = if (engine.isLanguageAvailable(language) >= TextToSpeech.LANG_AVAILABLE) language else Locale.getDefault()
-                AppLog.i(TAG, "Reading the answer aloud in ${engine.language}")
-                phase = LivePhase.Speaking
-                speaking = true
-                engine.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "reply")
-                snapshotFlow { speaking }.first { !it }
+            if (!speakerOn || !ttsReady || engine == null || reply.isEmpty()) continue
+            val language = languageOf(context, reply)
+            engine.language = if (engine.isLanguageAvailable(language) >= TextToSpeech.LANG_AVAILABLE) language else Locale.getDefault()
+            AppLog.i(TAG, "Reading the answer aloud in ${engine.language}")
+            phase = LivePhase.Speaking
+            speaking = true
+            engine.speak(reply, TextToSpeech.QUEUE_FLUSH, null, "reply")
+            // Keep listening while it reads: speaking over it stops it, and what you say
+            // is the next message (the recording has your first words already).
+            val listening = recorder.start(Attachments.newVoiceFile(), echoFree = true)
+            var loudFor = 0L
+            while (speaking) {
+                delay(60)
+                level *= 0.85f   // each word's push dies away before the next
+                if (!listening) continue
+                val l = recorder.level()
+                // Louder than Owly's own voice in the mic, for a moment.
+                if (l > maxOf(0.5f, noise + 0.32f)) loudFor += 60 else loudFor = maxOf(0L, loudFor - 30)
+                if (loudFor >= 240) {
+                    engine.stop()
+                    speaking = false
+                    interruptedAt = System.currentTimeMillis()
+                    AppLog.i(TAG, "Stopped reading: the user spoke")
+                }
             }
+            if (interruptedAt == 0L && listening) { recorder.release(); recorder.file?.delete() }
         }
     }
 

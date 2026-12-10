@@ -88,7 +88,7 @@ class ChatController(
         job = scope.launch {
             busy = true
             val text = try {
-                Gemini.transcribe(model.id, audio)
+                Gemini.transcribe(model.id, audio, languageHint())
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -104,7 +104,20 @@ class ChatController(
     }
 
     /** Writes down a recording, for the user to edit before sending. */
-    suspend fun transcribe(audio: Attachment, model: Gemini.Model): String = Gemini.transcribe(model.id, audio)
+    suspend fun transcribe(audio: Attachment, model: Gemini.Model): String = Gemini.transcribe(model.id, audio, languageHint())
+
+    /**
+     * What the speaker has been saying lately, so a word that is hard to hear is not
+     * written down in some other language: Arabic stays Arabic unless it clearly is not.
+     */
+    private fun languageHint(): String {
+        val recent = messages.filter { it.fromUser && it.text.isNotBlank() && it.text != "(voice message)" }
+            .takeLast(4).joinToString(" / ") { it.text.take(120) }
+        val phone = java.util.Locale.getDefault().getDisplayLanguage(java.util.Locale.ENGLISH)
+        return "The speaker's phone is set to $phone." +
+            (if (recent.isNotEmpty()) " Their recent messages: \"$recent\"." else "") +
+            " They most likely speak the same language again: write it in that language and script. " +
+            "Use another language only when it is clearly spoken in the recording; never guess one from a few unclear sounds."
 
     fun send(text: String, model: Gemini.Model?, attachments: List<Attachment> = emptyList(), voice: Boolean = false) {
         if (busy) return
