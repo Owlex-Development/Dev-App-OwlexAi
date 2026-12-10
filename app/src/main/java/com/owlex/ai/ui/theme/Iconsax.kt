@@ -637,4 +637,33 @@ object Iconsax {
             p("M3.5 11.43V6.28c0-3.4.85-4.25 4.25-4.25h1.27c1.27 0 1.56.38 2.04 1.02l1.27 1.7c.32.42.51.68 1.36.68h2.55c3.4 0 4.25.85 4.25 4.25v1.79M9.43 17h5.14", stroke = true, round = true)
         )
     }
+
+    /** iconsax linear `eye` */
+    val Eye: ImageVector by lazy {
+        icon(
+            "Eye",
+            p("M15.58 12c0 1.98-1.6 3.58-3.58 3.58S8.42 13.98 8.42 12s1.6-3.58 3.58-3.58 3.58 1.6 3.58 3.58Z", stroke = true, round = true),
+            p("M12 20.27c3.53 0 6.82-2.08 9.11-5.68.9-1.41.9-3.78 0-5.19-2.29-3.6-5.58-5.68-9.11-5.68-3.53 0-6.82 2.08-9.11 5.68-.9 1.41-.9 3.78 0 5.19 2.29 3.6 5.58 5.68 9.11 5.68Z", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `translate` */
+    val Translate: ImageVector by lazy {
+        icon(
+            "Translate",
+            p("m19.06 18.67-2.14-4.27-2.14 4.27M15.17 17.91h3.52", stroke = true, round = true),
+            p("M16.92 22a5.08 5.08 0 1 1 .002-10.162A5.08 5.08 0 0 1 16.92 22ZM5.02 2h3.92c2.07 0 3.07 1 3.02 3.02v3.92c.05 2.07-.95 3.07-3.02 3.02H5.02C3 12 2 11 2 8.93V5.01C2 3 3 2 5.02 2ZM9.01 5.85H4.95M6.97 5.17v.68", stroke = true, round = true),
+            p("M7.99 5.84c0 1.75-1.37 3.17-3.05 3.17", stroke = true, round = true),
+            p("M9.01 9.01c-.73 0-1.39-.39-1.85-1.01M2 15c0 3.87 3.13 7 7 7l-1.05-1.75M22 9c0-3.87-3.13-7-7-7l1.05 1.75", stroke = true, round = true)
+        )
+    }
+
+    /** iconsax linear `receive-square` */
+    val Receive: ImageVector by lazy {
+        icon(
+            "Receive",
+            p("M9 22h6c5 0 7-2 7-7V9c0-5-2-7-7-7H9C4 2 2 4 2 9v6c0 5 2 7 7 7z", stroke = true, round = true),
+            p("M9 11.51l3 3 3-3M12 14.51v-8M6 16.51c3.89 1.3 8.11 1.3 12 0", stroke = true, round = true)
+        )
+    }
 }

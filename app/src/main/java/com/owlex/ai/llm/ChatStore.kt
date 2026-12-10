@@ -24,6 +24,8 @@ internal object ChatStore {
                 output = if (o.has("output")) o.getString("output") else null,
                 cwd = o.optString("cwd").ifEmpty { null },
                 voice = o.optBoolean("voice"),
+                image = o.optString("image").ifEmpty { null },
+                imageSize = o.optString("imageSize").ifEmpty { null },
                 attachments = o.optJSONArray("files")?.let { files ->
                     (0 until files.length()).map { files.getJSONObject(it) }.map { f ->
                         Attachment(f.getString("path"), f.getString("name"), f.getString("mime"), f.optLong("size"))
@@ -49,6 +51,8 @@ internal object ChatStore {
                 m.output?.let { put("output", it) }
                 m.cwd?.let { put("cwd", it) }
                 if (m.voice) put("voice", true)
+                m.image?.let { put("image", it) }
+                m.imageSize?.let { put("imageSize", it) }
                 if (m.attachments.isNotEmpty()) put("files", JSONArray().apply {
                     m.attachments.forEach { a ->
                         put(JSONObject().put("path", a.path).put("name", a.name).put("mime", a.mime).put("size", a.size))

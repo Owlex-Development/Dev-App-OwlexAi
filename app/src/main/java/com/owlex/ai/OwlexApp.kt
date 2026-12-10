@@ -16,5 +16,6 @@ class OwlexApp : Application() {
         com.owlex.ai.projects.Projects.init(this)
         Chats.init(this)
         com.owlex.ai.llm.Attachments.init(this)
+        com.owlex.ai.llm.Images.init(this)
     }
 }

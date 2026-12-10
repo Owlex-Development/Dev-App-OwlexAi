@@ -41,7 +41,13 @@ data class ChatMessage(
     /** Pictures and documents the user attached to this message. */
     val attachments: List<Attachment> = emptyList(),
     /** Said, not typed: shown with a mic, its recording (if any) plays when tapped. */
-    val voice: Boolean = false
+    val voice: Boolean = false,
+    /** A picture Owly makes: what it shows (its file is in [attachments] once made). */
+    val image: String? = null,
+    /** Its shape, "1024x1024". */
+    val imageSize: String? = null,
+    /** While it is made: how far, 0..1. Not saved. */
+    val progress: Float? = null
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -161,6 +167,7 @@ class ChatController(
         val turns = messages.filter { !it.note && !it.streaming }.map {
             when {
                 it.tool -> Turn("user", "Output of your command:\n" + it.text)
+                it.image != null -> Turn("assistant", "(The app showed the picture you asked for: ${it.image})")
                 it.fromUser && it.voice -> Turn("user", it.text)
                 it.fromUser -> {
                     val names = it.attachments.joinToString { a -> a.name }
@@ -240,7 +247,7 @@ class ChatController(
                     val replyId = System.nanoTime()
                     messages += ChatMessage(replyId, fromUser = false, text = "", streaming = true)
                     val latest = AtomicReference("")
-                    val stopWhen = { text: String -> linux != null && RUN_BLOCK.containsMatchIn(text) }
+                    val stopWhen = { text: String -> (linux != null && RUN_BLOCK.containsMatchIn(text)) || IMAGE_BLOCK.containsMatchIn(text) }
                     val onText = { text: String ->
                         latest.set(text)
                         // Updates still queued after the reply ended must not undo its final text.
@@ -263,6 +270,14 @@ class ChatController(
                         Gemini.generate(other.id, history(other.id), Gemini.temperature(), stopWhen, onText, onWait)
                     }
                     val written = latest.get()
+                    // A picture to make: the words before the block stay, the picture comes under them.
+                    IMAGE_BLOCK.find(written)?.takeIf { RUN_BLOCK.find(written)?.let { r -> r.range.first > it.range.first } ?: true }?.let { block ->
+                        val before = written.substring(0, block.range.first).trimEnd()
+                        update(replyId) { it.copy(text = before, streaming = false, stats = "${used.name} · $stats", status = null) }
+                        AppLog.i("Chat", "$name · Owly (${used.id}): ${written.substring(0, block.range.last + 1)}")
+                        makeImage(block.groupValues[1])
+                        return@launch
+                    }
                     val command = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
                     // Keep the reply up to the end of the command block: what follows is made up.
                     val shown = command?.let { written.substring(0, it.range.last + 1) } ?: written
@@ -316,12 +331,47 @@ class ChatController(
             } finally {
                 withContext(Dispatchers.Main.immediate + NonCancellable) {
                     messages.indices.forEach { i -> if (messages[i].streaming) messages[i] = messages[i].copy(streaming = false) }
-                    messages.removeAll { !it.fromUser && !it.tool && it.text.isEmpty() }
+                    messages.removeAll { !it.fromUser && !it.tool && it.image == null && it.text.isEmpty() }
                     busy = false
                     save()
                 }
             }
         }
+    }
+
+    /** Makes the picture [block] asks for, in a message of its own that shows it being made. */
+    private suspend fun makeImage(block: String) {
+        val request = Images.parse(block) ?: return
+        val id = System.nanoTime()
+        messages += ChatMessage(
+            id, fromUser = false, text = "", streaming = true,
+            image = request.prompt, imageSize = "${request.width}x${request.height}", progress = 0f
+        )
+        AppLog.i(TAG, "$name: making a picture: ${request.prompt.take(200)}")
+        try {
+            val file = Images.create(request) { p -> scope.launch { update(id) { if (it.streaming) it.copy(progress = p) else it } } }
+            update(id) { it.copy(streaming = false, progress = null, attachments = listOf(file)) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            AppLog.w(TAG, "$name: picture failed: ${e.message}")
+            update(id) { it.copy(streaming = false, progress = null, image = null, note = true, text = "The picture could not be made: ${e.message}") }
+        }
+    }
+
+    /**
+     * Writes the answer to a user's message again: [fromId] is the first message of that
+     * answer; it and everything after it go, and the model answers once more.
+     */
+    fun regenerateFrom(fromId: Long, model: Gemini.Model?) {
+        if (busy) return
+        val at = messages.indexOfFirst { it.id == fromId }
+        if (at <= 0) return
+        val gone = messages.subList(at, messages.size).toList()
+        Attachments.delete(gone.filter { !it.fromUser }.flatMap { it.attachments })
+        while (messages.size > at) messages.removeAt(messages.lastIndex)
+        AppLog.i("Chat", "$name · writing an answer again")
+        reply(model)
     }
 
     /** Another free model to ask when [model] stays busy: Flash for Flash-Lite and the other way round. */
@@ -365,6 +415,8 @@ class ChatController(
         const val HISTORY_CHARS = 48_000
         /** A command for Linux: a fenced block marked run. */
         val RUN_BLOCK = Regex("```run[ \\t]*\\n([\\s\\S]*?)\\n?```")
+        /** A picture to make: a fenced block marked image. */
+        val IMAGE_BLOCK = Regex("```image[ \\t]*\\n([\\s\\S]*?)\\n?```")
     }
 }
 
@@ -424,4 +476,4 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
 internal const val CHAT_PROMPT =
     "You are Owly, a helpful assistant in the OwlexAi app. Answer in the language the user writes in. " +
         "Be clear and concise. Format answers with Markdown when it helps: headings, lists, tables, " +
-        "and fenced code blocks with the language."
+        "and fenced code blocks with the language." + Images.PROMPT

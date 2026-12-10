@@ -92,7 +92,7 @@ object Projects {
         ) {
             "You are Owly, a helpful assistant in the OwlexAi app. " +
                 "You are working on the user's project \"${project.name}\". Answer in the language the user " +
-                "writes in. Be clear and concise. Format answers with Markdown when it helps." +
+                "writes in. Be clear and concise. Format answers with Markdown when it helps." + com.owlex.ai.llm.Images.PROMPT +
                 (envOf(project)?.let { linuxPrompt(it) + " This Linux belongs to this project only." } ?: "")
         }
     }

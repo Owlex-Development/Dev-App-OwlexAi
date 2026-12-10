@@ -29,6 +29,36 @@ object Gemini {
 
     data class Model(val id: String, val name: String, val inputLimit: Int = 0)
 
+    /** What a model is good for, shown as small labels in the model list. */
+    enum class Skill(val label: String) {
+        Chat("Chat"), Code("Code"), Images("Images"), Video("Video"), Translate("Translate"),
+        Vision("Sees pictures"), Voice("Hears voice"), Reasoning("Thinks"), Linux("Linux")
+    }
+
+    /**
+     * The skills of [modelId], from what Google says of each family. Every model can ask the
+     * app for a picture ([Images]): it writes what to draw and the image service draws it;
+     * models that draw on their own (image or video models) are marked as such.
+     */
+    fun skillsOf(modelId: String): List<Skill> {
+        val id = modelId.lowercase()
+        if ("veo" in id) return listOf(Skill.Video)
+        if ("image" in id || "banana" in id || "imagen" in id) return listOf(Skill.Images, Skill.Vision, Skill.Chat)
+        val out = mutableListOf(Skill.Chat, Skill.Code, Skill.Translate, Skill.Images)
+        if (id.startsWith("gemma")) {
+            if (!Regex("""gemma-3-1b|gemma-2""").containsMatchIn(id)) out += Skill.Vision
+            if ("3n" in id) out += Skill.Voice
+        } else {
+            out += Skill.Vision
+            out += Skill.Voice
+            out += Skill.Linux
+            // 2.5 and newer think before they answer.
+            val version = Regex("""gemini-(\d+(?:\.\d+)?)""").find(id)?.groupValues?.get(1)?.toFloatOrNull()
+            if ((version ?: 3f) >= 2.5f || "latest" in id) out += Skill.Reasoning
+        }
+        return out
+    }
+
     /** How many tokens [modelId] can read, as Google lists it; null when not known. */
     fun inputLimitOf(modelId: String): Int? =
         _models.value.firstOrNull { it.id == modelId.removePrefix("models/") }?.inputLimit?.takeIf { it > 0 }

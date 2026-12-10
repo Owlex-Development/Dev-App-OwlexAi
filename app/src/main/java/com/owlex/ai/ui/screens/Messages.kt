@@ -97,7 +97,9 @@ private sealed interface Item {
         val message: ChatMessage,
         val showActions: Boolean,
         val canRegenerate: Boolean,
-        val fullText: String
+        val fullText: String,
+        /** The first message of this answer: writing it again starts there. */
+        val answerStart: Long
     ) : Item { override val key: Any = message.id }
 
     /** The steps of one answer, before its final text: what it said and the commands it ran. */
@@ -137,8 +139,9 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
             out += Item.Reply(
                 r,
                 showActions = k == rest.lastIndex,
-                canRegenerate = isLastAnswer && k == rest.lastIndex,
-                fullText = full
+                canRegenerate = k == rest.lastIndex && !busy && !answer.first().note,
+                fullText = full,
+                answerStart = answer.first().id
             )
         }
         i = end
@@ -148,7 +151,7 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
 
 /** The messages of a chat, newest at the bottom, following the reply as it is written. */
 @Composable
-internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerate: () -> Unit, onOpenCode: (() -> Unit)? = null) {
+internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerate: (fromId: Long) -> Unit, onOpenCode: (() -> Unit)? = null) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
     val lastLength = (last?.text?.length ?: 0) + (last?.output?.length ?: 0)
@@ -193,7 +196,7 @@ internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenera
                     showActions = item.showActions,
                     canRegenerate = item.canRegenerate,
                     fullText = { item.fullText },
-                    onRegenerate = onRegenerate
+                    onRegenerate = { onRegenerate(item.answerStart) }
                 )
             }
         }
@@ -241,7 +244,15 @@ private fun UserMessage(message: ChatMessage) {
             }
             if (text.isNotEmpty()) Spacer(Modifier.height(OwlexSpace.xs))
         }
-        if (text.isNotEmpty()) UserBubble(text)
+        if (text.isNotEmpty()) {
+            UserBubble(text)
+            Row(Modifier.offset(x = 8.dp)) {
+                ReplyAction(Iconsax.Copy, "Copy") {
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Message", text))
+                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                }
+            }
+        }
     }
 }
 
@@ -336,6 +347,16 @@ private fun AssistantMessage(
 ) {
     if (message.note) {
         Text(message.text, Modifier.fillMaxWidth(), style = OwlexType.Body, color = OwlexColors.TextTertiary)
+        return
+    }
+    if (message.image != null) {
+        Column(Modifier.fillMaxWidth()) {
+            ImageCard(message)
+            if (!message.streaming && showActions) {
+                Spacer(Modifier.height(OwlexSpace.xs))
+                ImageActions(message, canRegenerate, onRegenerate)
+            }
+        }
         return
     }
     val context = LocalContext.current

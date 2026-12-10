@@ -79,6 +79,9 @@ ICONS = [
     ("Sort", "Linear", "sort"),
     ("Link", "Linear", "link-2"),
     ("FolderOpen", "Linear", "folder-open"),
+    ("Eye", "Linear", "eye"),
+    ("Translate", "Linear", "translate"),
+    ("Receive", "Linear", "receive-square"),
 ]
 
 ATTR = re.compile(r'([\w-]+)="([^"]*)"')

@@ -1,5 +1,6 @@
 package com.owlex.ai.ui.screens
 
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.DisposableEffect
 
 import androidx.core.content.ContextCompat
@@ -282,7 +283,7 @@ fun ChatScreen(
             when {
                 blocker != null -> blocker()
                 chat == null || chat.messages.isEmpty() -> EmptyChat(emptyTitle, hasKey = model != null, onOpenSettings)
-                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { chat.regenerate(model) }, onOpenCode = onOpenCode)
+                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { from -> chat.regenerateFrom(from, model) }, onOpenCode = onOpenCode)
             }
         }
         if (blocker == null && voiceMode != VoiceMode.Off) {
@@ -580,6 +581,58 @@ private fun describe(model: Gemini.Model): String {
     }
 }
 
+/** One model in the list: name, what it is, its skills as small labels, today's use. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun ModelRow(m: Gemini.Model, selected: Boolean, onClick: () -> Unit) {
+    val limits = Quota.limitsOf(m.id)
+    Row(
+        Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.sm),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(Modifier.weight(1f)) {
+            Text(m.name, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+            Text(describe(m) + " · ${limits.rpm} a minute", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
+            Spacer(Modifier.height(6.dp))
+            FlowRow(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                Gemini.skillsOf(m.id).forEach { SkillChip(it) }
+            }
+        }
+        Spacer(Modifier.width(OwlexSpace.xs))
+        Column(horizontalAlignment = Alignment.End) {
+            Badge("${Quota.usedToday(m.id)}/${limits.rpd} today")
+            Spacer(Modifier.height(6.dp))
+            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
+                if (selected) Icon(Iconsax.TickCircleBold, "Selected", Modifier.size(22.dp), tint = OwlexColors.Check)
+            }
+        }
+    }
+}
+
+/** A small grey label with an icon: "Code", "Images", "Sees pictures"… */
+@Composable
+private fun SkillChip(skill: Gemini.Skill) {
+    val icon = when (skill) {
+        Gemini.Skill.Chat -> Iconsax.MessageText
+        Gemini.Skill.Code -> Iconsax.Code
+        Gemini.Skill.Images -> Iconsax.ImageIcon
+        Gemini.Skill.Video -> Iconsax.VideoPlay
+        Gemini.Skill.Translate -> Iconsax.Translate
+        Gemini.Skill.Vision -> Iconsax.Eye
+        Gemini.Skill.Voice -> Iconsax.Microphone
+        Gemini.Skill.Reasoning -> Iconsax.Lamp
+        Gemini.Skill.Linux -> Iconsax.Terminal
+    }
+    Row(
+        Modifier.clip(RoundedCornerShape(8.dp)).background(OwlexColors.Fill).padding(horizontal = 6.dp, vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(12.dp), tint = OwlexColors.TextSecondary)
+        Spacer(Modifier.width(3.dp))
+        Text(skill.label, style = OwlexType.Badge.copy(fontWeight = androidx.compose.ui.text.font.FontWeight.Normal), color = OwlexColors.TextSecondary)
+    }
+}
+
 /** The "Select model" sheet: the key's free models, the picked one with a blue check. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -629,21 +682,10 @@ private fun ModelSheet(onDismiss: () -> Unit, onOpenSettings: () -> Unit) {
                 GroupCard {
                     models.forEachIndexed { i, m ->
                         if (i > 0) RowDivider()
-                        ListRow(
-                            m.name,
-                            subtitle = describe(m) + " · ${Quota.limitsOf(m.id).rpm} a minute",
-                            onClick = {
-                                Chats.modelId = m.id
-                                Settings.setChatModel(context, m.id)
-                                onDismiss()
-                            }
-                        ) {
-                            val limits = Quota.limitsOf(m.id)
-                            Badge("${Quota.usedToday(m.id)}/${limits.rpd} today")
-                            Spacer(Modifier.width(OwlexSpace.xs))
-                            Box(Modifier.size(24.dp), contentAlignment = Alignment.Center) {
-                                if (m.id == selected?.id) Icon(Iconsax.TickCircleBold, "Selected", Modifier.size(22.dp), tint = OwlexColors.Check)
-                            }
+                        ModelRow(m, selected = m.id == selected?.id) {
+                            Chats.modelId = m.id
+                            Settings.setChatModel(context, m.id)
+                            onDismiss()
                         }
                     }
                 }
