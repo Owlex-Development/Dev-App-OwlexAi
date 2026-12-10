@@ -184,8 +184,9 @@ private fun Reveal(picture: Bitmap, animate: Boolean) {
                     if (p < 1f) {
                         val feather = 0.18f
                         val edge = p * (1f + feather)
-                        val top = (edge - feather).coerceIn(0f, 1f)
-                        val bottom = edge.coerceIn(top + 0.0001f, 1f)
+                        // Stops must rise from 0 to 1: kept apart without ever passing 1.
+                        val top = (edge - feather).coerceIn(0f, 0.999f)
+                        val bottom = maxOf(edge, top + 0.0005f).coerceAtMost(1f)
                         drawRect(
                             Brush.verticalGradient(
                                 0f to Color.Black, top to Color.Black, bottom to Color.Transparent, 1f to Color.Transparent,
