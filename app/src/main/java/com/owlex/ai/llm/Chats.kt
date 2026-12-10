@@ -47,7 +47,9 @@ data class ChatMessage(
     /** Its shape, "1024x1024". */
     val imageSize: String? = null,
     /** While it is made: how far, 0..1. Not saved. */
-    val progress: Float? = null
+    val progress: Float? = null,
+    /** Where a copy of the picture is in Linux, "/root/images/lake-1203.jpg". */
+    val linuxPath: String? = null
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -167,7 +169,8 @@ class ChatController(
         val turns = messages.filter { !it.note && !it.streaming }.map {
             when {
                 it.tool -> Turn("user", "Output of your command:\n" + it.text)
-                it.image != null -> Turn("assistant", "(The app showed the picture you asked for: ${it.image})")
+                it.image != null -> Turn("assistant", "(The app showed the picture you asked for: ${it.image}" +
+                    (it.linuxPath?.let { p -> "; a copy is in Linux at $p" } ?: "") + ")")
                 it.fromUser && it.voice -> Turn("user", it.text)
                 it.fromUser -> {
                     val names = it.attachments.joinToString { a -> a.name }
@@ -349,8 +352,15 @@ class ChatController(
         )
         AppLog.i(TAG, "$name: making a picture: ${request.prompt.take(200)}")
         try {
-            val file = Images.create(request) { p -> scope.launch { update(id) { if (it.streaming) it.copy(progress = p) else it } } }
-            update(id) { it.copy(streaming = false, progress = null, attachments = listOf(file)) }
+            val file = Images.create(
+                request,
+                onProgress = { p -> scope.launch { update(id) { if (it.streaming) it.copy(progress = p) else it } } },
+                onStatus = { line -> scope.launch { update(id) { if (it.streaming) it.copy(status = line) else it } } }
+            )
+            // A copy in Linux too: the project's own, or the one in use.
+            val env = linux() ?: LinuxEnv.selectedDistro()?.let(LinuxEnv::envOf)
+            val inLinux = env?.let { withContext(Dispatchers.IO) { Images.saveToLinux(file, it) } }
+            update(id) { it.copy(streaming = false, progress = null, status = null, attachments = listOf(file), linuxPath = inLinux) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

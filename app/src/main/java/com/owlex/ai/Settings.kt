@@ -35,6 +35,13 @@ object Settings {
         prefs(context).edit().putString("google_key", key?.trim()).apply()
     }
 
+    /** The user's own Pollinations key (enter.pollinations.ai): full-size pictures with no logo. */
+    fun imagesKey(context: Context): String? = prefs(context).getString("images_key", null)?.takeIf { it.isNotBlank() }
+
+    fun setImagesKey(context: Context, key: String?) {
+        prefs(context).edit().putString("images_key", key?.trim()).apply()
+    }
+
     /** Gemini models hidden because they are not free on the user's key. */
     fun geminiHidden(context: Context): Set<String> = prefs(context).getStringSet("gemini_hidden", emptySet()).orEmpty()
 

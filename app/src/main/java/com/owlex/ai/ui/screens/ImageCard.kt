@@ -85,7 +85,7 @@ internal fun ImageCard(message: ChatMessage) {
 
     Column(Modifier.fillMaxWidth()) {
         if (message.streaming) {
-            CreatingLabel(message.progress)
+            CreatingLabel(message.progress, message.status)
             Spacer(Modifier.height(OwlexSpace.xs))
         }
         Box(
@@ -108,7 +108,7 @@ internal fun ImageCard(message: ChatMessage) {
 
 /** "Creating image" with light running across it, and the seconds so far. */
 @Composable
-private fun CreatingLabel(progress: Float?) {
+private fun CreatingLabel(progress: Float?, status: String?) {
     val started = remember { System.currentTimeMillis() }
     var seconds by remember { mutableLongStateOf(0L) }
     LaunchedEffect(Unit) { while (true) { seconds = (System.currentTimeMillis() - started) / 1000; delay(500) } }
@@ -116,7 +116,7 @@ private fun CreatingLabel(progress: Float?) {
     val x by t.animateFloat(-1f, 2f, infiniteRepeatable(tween(1600, easing = LinearEasing)), label = "shine")
     Row(verticalAlignment = Alignment.CenterVertically) {
         Text(
-            if ((progress ?: 0f) > 0f) "Getting image" else "Creating image",
+            status ?: if ((progress ?: 0f) > 0f) "Getting image" else "Creating image",
             Modifier.graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen).drawWithContent {
                 drawContent()
                 drawRect(
@@ -131,7 +131,7 @@ private fun CreatingLabel(progress: Float?) {
             },
             style = OwlexType.Body, color = OwlexColors.TextSecondary
         )
-        if (seconds >= 3) {
+        if (seconds >= 3 && status == null) {
             Spacer(Modifier.size(8.dp))
             Text("${seconds}s", style = OwlexType.Hint, color = OwlexColors.TextHint)
         }
