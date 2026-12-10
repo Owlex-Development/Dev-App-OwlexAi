@@ -167,7 +167,7 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
             }
 
             // Read again on refresh and when counts change.
-            val (parts, sizes) = remember(chat, refresh / 5, tick) { chat?.contextUsage() ?: (emptyList<ChatController.ContextPart>() to emptyList<ChatController.MessageSize>()) }
+            val (parts, sizes) = remember(chat, modelId, refresh / 5, tick) { chat?.contextUsage(modelId) ?: (emptyList<ChatController.ContextPart>() to emptyList<ChatController.MessageSize>()) }
             val window = modelId?.let { Quota.contextOf(it) } ?: 1_048_576
             Column(
                 Modifier.fillMaxWidth().verticalScroll(rememberScrollState())

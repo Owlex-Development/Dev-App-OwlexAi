@@ -128,11 +128,25 @@ object Quota {
 
     /** The context window of [modelId], in tokens. */
     fun contextOf(modelId: String): Int {
+        Gemini.inputLimitOf(modelId)?.let { return it }
         val id = modelId.lowercase()
         return when {
+            "gemma-3n" in id || "gemma3n" in id -> 32_768
+            "gemma-3-1b" in id -> 32_768
             "gemma" in id -> 131_072
             else -> 1_048_576
         }
+    }
+
+    /**
+     * How much of a chat [modelId] is sent each time, in characters (about 3 a token): an
+     * eighth of its free tokens a minute, so several requests fit in a minute, and never more
+     * than half of what it can read.
+     */
+    fun historyChars(modelId: String): Int {
+        val tokens = minOf(contextOf(modelId) / 2, limitsOf(modelId).tpm / 8).coerceAtLeast(4_000)
+        return tokens * 3
+    }
     }
 
     /**

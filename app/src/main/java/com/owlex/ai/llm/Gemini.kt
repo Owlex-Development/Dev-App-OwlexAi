@@ -27,7 +27,11 @@ object Gemini {
     private const val TAG = "Gemini"
     private const val BASE = "https://generativelanguage.googleapis.com/v1beta"
 
-    data class Model(val id: String, val name: String)
+    data class Model(val id: String, val name: String, val inputLimit: Int = 0)
+
+    /** How many tokens [modelId] can read, as Google lists it; null when not known. */
+    fun inputLimitOf(modelId: String): Int? =
+        _models.value.firstOrNull { it.id == modelId.removePrefix("models/") }?.inputLimit?.takeIf { it > 0 }
 
     /** Used until the key's own list arrives. */
     private val DEFAULTS = listOf(Model("gemini-flash-lite-latest", "Gemini Flash-Lite"), Model("gemini-flash-latest", "Gemini Flash"))
@@ -76,7 +80,7 @@ object Gemini {
     private fun hide(modelId: String) {
         Settings.setGeminiHidden(app, Settings.geminiHidden(app) + modelId)
         _models.value = _models.value.filter { it.id != modelId }
-        Settings.setGeminiModels(app, JSONArray(_models.value.map { JSONObject().put("id", it.id).put("name", it.name) }).toString())
+        Settings.setGeminiModels(app, JSONArray(_models.value.map { JSONObject().put("id", it.id).put("name", it.name).put("input", it.inputLimit) }).toString())
         AppLog.w(TAG, "$modelId has no free use; hidden")
     }
 
@@ -106,12 +110,12 @@ object Gemini {
     private fun save(list: List<Model>) {
         val chosen = list.ifEmpty { DEFAULTS }
         _models.value = chosen
-        Settings.setGeminiModels(app, JSONArray(chosen.map { JSONObject().put("id", it.id).put("name", it.name) }).toString())
+        Settings.setGeminiModels(app, JSONArray(chosen.map { JSONObject().put("id", it.id).put("name", it.name).put("input", it.inputLimit) }).toString())
     }
 
     private fun parseCached(json: String): List<Model>? = runCatching {
         val a = JSONArray(json)
-        (0 until a.length()).map { a.getJSONObject(it).let { o -> Model(o.getString("id"), o.getString("name")) } }
+        (0 until a.length()).map { a.getJSONObject(it).let { o -> Model(o.getString("id"), o.getString("name"), o.optInt("input")) } }
     }.getOrNull()
 
     private fun open(path: String, key: String, post: String? = null): HttpURLConnection =
@@ -173,7 +177,7 @@ object Gemini {
             "generateContent" in methods && (id.startsWith("gemini") || id.startsWith("gemma")) && skip.none { it in id }
         }.map { m ->
             val id = m.getString("name").removePrefix("models/")
-            Model(id, m.optString("displayName").ifBlank { id })
+            Model(id, m.optString("displayName").ifBlank { id }, m.optInt("inputTokenLimit"))
         }.filter { m ->
             // Free models only: not the paid ones, nor any Google said has no free use.
             !PAID.containsMatchIn(m.id) && !PAID.containsMatchIn(m.name) && m.id !in Settings.geminiHidden(app)

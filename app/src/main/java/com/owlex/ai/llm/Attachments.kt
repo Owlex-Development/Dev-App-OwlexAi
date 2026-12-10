@@ -59,6 +59,14 @@ object Attachments {
         return File(folder, "voice-${System.currentTimeMillis()}.aac")
     }
 
+    /** Long pasted [text] as a .txt file, the way it is sent: "Pasted text.txt". */
+    fun fromText(text: String, name: String = "Pasted text.txt"): Attachment {
+        val folder = File(dir, UUID.randomUUID().toString().take(12)).apply { mkdirs() }
+        val out = File(folder, name)
+        out.writeText(text)
+        return Attachment(out.path, out.name, "text/plain", out.length()).also(::logged)
+    }
+
     /** The recorded voice message [file] as an attachment. */
     fun voice(file: File): Attachment = Attachment(file.path, file.name, "audio/aac", file.length())
 

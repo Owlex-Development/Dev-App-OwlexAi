@@ -174,7 +174,7 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
             .clip(OwlexRadius.PillShape)
             .background(if (enabled) OwlexColors.Primary else OwlexColors.Primary.copy(alpha = 0.3f))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = OwlexSpace.lg),
+            .padding(horizontal = OwlexSpace.sm),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.Center
     ) {
@@ -182,7 +182,7 @@ fun PrimaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifi
             Icon(icon, null, Modifier.size(20.dp), tint = OwlexColors.OnPrimary)
             Spacer(Modifier.width(OwlexSpace.xs))
         }
-        Text(text, style = OwlexType.Button, color = OwlexColors.OnPrimary)
+        Text(text, style = OwlexType.Button, color = OwlexColors.OnPrimary, maxLines = 1, softWrap = false)
     }
 }
 
@@ -196,10 +196,10 @@ fun SecondaryButton(text: String, onClick: () -> Unit, modifier: Modifier = Modi
             .background(OwlexColors.Surface)
             .border(OwlexSize.Hairline, OwlexColors.Border, OwlexRadius.PillShape)
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = OwlexSpace.lg),
+            .padding(horizontal = OwlexSpace.sm),
         contentAlignment = Alignment.Center
     ) {
-        Text(text, style = OwlexType.Button, color = if (enabled) OwlexColors.TextPrimary else OwlexColors.TextPlaceholder)
+        Text(text, style = OwlexType.Button, color = if (enabled) OwlexColors.TextPrimary else OwlexColors.TextPlaceholder, maxLines = 1, softWrap = false)
     }
 }
 

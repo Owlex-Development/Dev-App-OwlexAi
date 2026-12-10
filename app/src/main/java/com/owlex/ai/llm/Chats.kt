@@ -149,9 +149,11 @@ class ChatController(
 
     /**
      * What the model is sent: the system prompt, then the newest turns that fit in
-     * [HISTORY_CHARS], so a long chat does not use up the free tokens per minute.
+     * the model's own budget ([Quota.historyChars]), so a long chat does not use up its free
+     * tokens per minute nor go past what it can read.
      */
-    private fun history(): List<Turn> {
+    private fun history(modelId: String): List<Turn> {
+        val budget = Quota.historyChars(modelId)
         // Only the newest attachments are sent again with each request: older ones are named.
         // A voice message goes as its written words: its recording is not sent again.
         val withFiles = messages.filter { it.fromUser && !it.voice && it.attachments.isNotEmpty() }.takeLast(3).map { it.id }.toSet()
@@ -173,7 +175,7 @@ class ChatController(
         }
         var size = 0
         var from = turns.size
-        while (from > 0 && size + turns[from - 1].text.length <= HISTORY_CHARS) size += turns[--from].text.length
+        while (from > 0 && size + turns[from - 1].text.length <= budget) size += turns[--from].text.length
         // Start at a message of the user's, so the model sees a whole exchange.
         while (from < turns.size - 1 && turns[from].role != "user") from++
         val kept = turns.subList(from.coerceAtMost(maxOf(turns.size - 1, 0)), turns.size)
@@ -192,12 +194,13 @@ class ChatController(
      * conversation, command output, attached files and Owly's instructions, and what was
      * left out of an old, long chat to save space.
      */
-    fun contextUsage(): Pair<List<ContextPart>, List<MessageSize>> {
+    fun contextUsage(modelId: String? = null): Pair<List<ContextPart>, List<MessageSize>> {
+        val budget = modelId?.let(Quota::historyChars) ?: HISTORY_CHARS
         val withFiles = messages.filter { it.fromUser && !it.voice && it.attachments.isNotEmpty() }.takeLast(3).map { it.id }.toSet()
         val shown = messages.filter { !it.note && !it.streaming }
         var size = 0
         var from = shown.size
-        while (from > 0 && size + shown[from - 1].text.length <= HISTORY_CHARS) size += shown[--from].text.length
+        while (from > 0 && size + shown[from - 1].text.length <= budget) size += shown[--from].text.length
         val kept = shown.drop(from)
         val left = shown.take(from)
         fun tokens(text: String) = (text.length + 2) / 3
@@ -250,14 +253,14 @@ class ChatController(
                     }
                     var used = model
                     val stats = try {
-                        Gemini.generate(model.id, history(), Gemini.temperature(), stopWhen, onText, onWait)
+                        Gemini.generate(model.id, history(model.id), Gemini.temperature(), stopWhen, onText, onWait)
                     } catch (e: Gemini.Busy) {
                         // Still busy after the retries: this reply goes to another free model.
                         val other = fallbackFor(model) ?: throw e
                         AppLog.w(TAG, "$name: ${model.id} busy, using ${other.id}")
                         used = other
                         onWait("${model.name} is busy, asking ${other.name}…")
-                        Gemini.generate(other.id, history(), Gemini.temperature(), stopWhen, onText, onWait)
+                        Gemini.generate(other.id, history(other.id), Gemini.temperature(), stopWhen, onText, onWait)
                     }
                     val written = latest.get()
                     val command = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null

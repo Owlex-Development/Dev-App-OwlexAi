@@ -299,7 +299,21 @@ fun ChatScreen(
         } else if (blocker == null) {
             Composer(
                 value = input,
-                onValueChange = { input = it },
+                onValueChange = { new ->
+                    // A long paste becomes a .txt file under the message, as in Claude's app.
+                    val added = new.length - input.length
+                    if (added >= PASTE_AS_FILE) {
+                        var start = 0
+                        while (start < input.length && input[start] == new[start]) start++
+                        var end = 0
+                        while (end < input.length - start && input[input.length - 1 - end] == new[new.length - 1 - end]) end++
+                        val pasted = new.substring(start, new.length - end)
+                        val n = pending.count { it.name.startsWith("Pasted text") }
+                        runCatching { Attachments.fromText(pasted, if (n == 0) "Pasted text.txt" else "Pasted text ${n + 1}.txt") }
+                            .onSuccess { pending += it; input = new.substring(0, start) + new.substring(new.length - end) }
+                            .onFailure { input = new }
+                    } else input = new
+                },
                 placeholder = placeholder,
                 modelName = model?.let(::shortName) ?: "Add a model",
                 onPickModel = { picking = true },
@@ -665,3 +679,6 @@ fun ProjectBlocker(title: String, detail: String, working: Boolean, action: (@Co
         }
     }
 }
+
+/** Text pasted at once from this many characters on is attached as a .txt file instead. */
+private const val PASTE_AS_FILE = 1500
