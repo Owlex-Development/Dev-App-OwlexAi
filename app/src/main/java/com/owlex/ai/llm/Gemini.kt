@@ -132,6 +132,8 @@ object Gemini {
 
     /** Waits before each new try when Google is busy. */
     private val RETRY_SECONDS = listOf(3, 6, 12)
+    /** How many times a reply cut off early is asked to go on. */
+    private const val MAX_CONTINUES = 3
 
     /** The text Google sends with a failed request, made readable. */
     private fun failure(c: HttpURLConnection, modelId: String? = null): Exception {
@@ -240,14 +242,29 @@ object Gemini {
         }
         flush()
         body.put("contents", contents)
-        body.put("generationConfig", JSONObject().put("temperature", temperature.toDouble()).put("maxOutputTokens", 8192))
+        body.put("generationConfig", JSONObject().put("temperature", temperature.toDouble()).put("maxOutputTokens", 32768))
 
         val started = System.currentTimeMillis()
+        val text = StringBuilder()
+        var firstAt = 0L
+        var stopped = false
+        var usedTokens = 0
+        var piece = 0
+        // A reply Google ends early (cut off in the middle of a code block) is asked to go on
+        // from where it stopped, a few times at most.
+        while (true) {
+        val payload = if (piece == 0) body.toString() else JSONObject(body.toString()).apply {
+            val more = getJSONArray("contents")
+            more.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", text.toString()))))
+            more.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text",
+                "Your reply was cut off. Continue it exactly from the last character, with no repetition and nothing before it."))))
+        }.toString()
+        val before = text.length
+        var finish = ""
         // Busy servers and dropped connections are tried again a few times, waiting longer
         // each time, before giving up.
         var attempt = 0
         var ok: HttpURLConnection? = null
-        val payload = body.toString()
         // About 3 characters a token (fewer for Arabic): the real count replaces it afterwards.
         // Pictures and PDFs are sent as data: they count by Google's own measure, not by size.
         val estimate = (payload.length - fileChars) / 3 + fileTokens + 2000
@@ -273,22 +290,33 @@ object Gemini {
         }
         onWait(null)
         val c: HttpURLConnection = ok
-        val text = StringBuilder()
-        var firstAt = 0L
-        var stopped = false
-        var usedTokens = 0
+        var tokensNow = 0
+        val added = StringBuilder()
         try {
             c.inputStream.bufferedReader().useLines { lines ->
                 for (line in lines) {
                     currentCoroutineContext().ensureActive()
                     if (!line.startsWith("data:")) continue
                     val chunk = runCatching { JSONObject(line.removePrefix("data:").trim()) }.getOrNull() ?: continue
-                    chunk.optJSONObject("usageMetadata")?.optInt("totalTokenCount")?.takeIf { it > 0 }?.let { usedTokens = it }
-                    val parts = chunk.optJSONArray("candidates")?.optJSONObject(0)?.optJSONObject("content")?.optJSONArray("parts") ?: continue
+                    chunk.optJSONObject("usageMetadata")?.optInt("totalTokenCount")?.takeIf { it > 0 }?.let { tokensNow = it }
+                    val candidate = chunk.optJSONArray("candidates")?.optJSONObject(0) ?: continue
+                    candidate.optString("finishReason").takeIf { it.isNotEmpty() }?.let { finish = it }
+                    val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: continue
                     for (i in 0 until parts.length()) {
                         val part = parts.getJSONObject(i)
                         if (part.optBoolean("thought")) continue
-                        text.append(part.optString("text"))
+                        added.append(part.optString("text"))
+                    }
+                    // The first words of a continuation may repeat the end of the reply so far.
+                    if (piece > 0 && text.length == before && added.length < 400 && !added.contains('\n')) continue
+                    if (added.isNotEmpty()) {
+                        if (piece > 0 && text.length == before) {
+                            val tail = text.takeLast(200).toString()
+                            var skip = 0
+                            for (n in minOf(tail.length, added.length) downTo 8) if (tail.endsWith(added.substring(0, n))) { skip = n; break }
+                            text.append(added, skip, added.length)
+                        } else text.append(added)
+                        added.setLength(0)
                     }
                     if (text.isNotEmpty()) {
                         if (firstAt == 0L) firstAt = System.currentTimeMillis()
@@ -298,17 +326,24 @@ object Gemini {
                     }
                 }
             }
+            if (added.isNotEmpty()) { text.append(added); onText(text.toString()) }
         } finally {
             c.disconnect()
         }
-        if (usedTokens > 0) Quota.record(modelId, ticket, usedTokens)
+        if (tokensNow > 0) { Quota.record(modelId, ticket, tokensNow); usedTokens += tokensNow }
+        val cut = !stopped && (finish != "STOP" || text.split("```").size % 2 == 0)
+        if (!stopped && (finish != "STOP" || cut)) AppLog.w(TAG, "$modelId ended with ${finish.ifEmpty { "no reason" }}${if (cut) ", reply cut off at ${text.length} characters" else ""}")
+        if (!cut || stopped || piece >= MAX_CONTINUES || text.length == before && piece > 0 || finish == "SAFETY" || finish == "PROHIBITED_CONTENT") break
+        piece++
+        onWait("Continuing the reply…")
+        }
         val ended = System.currentTimeMillis()
         val line = String.format(
             Locale.US, "%d characters · %d tokens · started in %.1f s · %.1f s in all · %d/%d today",
             text.length, usedTokens, ((if (firstAt > 0) firstAt else ended) - started) / 1000.0, (ended - started) / 1000.0,
             Quota.usedToday(modelId), Quota.limitsOf(modelId).rpd
         )
-        AppLog.i(TAG, "Reply from $modelId: $line${if (stopped) ", stopped at a command" else ""}")
+        AppLog.i(TAG, "Reply from $modelId: $line${if (piece > 0) ", in ${piece + 1} parts" else ""}${if (stopped) ", stopped at a command" else ""}")
         line
     }
 }
