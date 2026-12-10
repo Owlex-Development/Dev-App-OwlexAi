@@ -210,6 +210,8 @@ class ChatController(
                             }
                         },
                         onFailure = { e ->
+                            // Stopped: not a failure of the command.
+                            if (e is CancellationException) throw e
                             val output = "could not run: ${e.message}"
                             AppLog.e("Chat", "$name · command $output", e)
                             update(toolId) { it.copy(text = output, streaming = false, exitCode = -1, output = output) }
@@ -240,7 +242,11 @@ class ChatController(
     }
 
     fun stop() {
+        if (job?.isActive != true) return
+        AppLog.i("Chat", "$name · stopped by the user")
         job?.cancel()
+        // A command Owly is running is ended too, not left to run to its end.
+        linux()?.let { env -> scope.launch(Dispatchers.IO) { LinuxEnv.interrupt(env.key) } }
     }
 
     fun clear() {

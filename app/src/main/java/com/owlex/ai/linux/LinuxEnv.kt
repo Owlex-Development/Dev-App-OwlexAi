@@ -585,6 +585,21 @@ object LinuxEnv {
 
     /** One shell per environment: each project keeps its own folder and background programs. */
     private val modelShells = mutableMapOf<String, ModelShell>()
+
+    /** For each Linux running a command of Owly's: its shell and the processes it had before. */
+    private val runningCommands = java.util.concurrent.ConcurrentHashMap<String, Pair<ModelShell, Set<Int>>>()
+
+    /**
+     * Stops the command Owly is running in [key] (the user pressed stop): the programs it
+     * started are ended, the shell stays.
+     */
+    fun interrupt(key: String) {
+        val (shell, before) = runningCommands[key] ?: return
+        if (shell.pid <= 0) return
+        val started = childrenOf(shell.pid) - before
+        started.forEach(::killTree)
+        AppLog.i(TAG, "Stopped Owly's command in $key: ${started.size} process(es)")
+    }
     private val shellLocks = mutableMapOf<String, Any>()
     private fun lockOf(key: String) = synchronized(shellLocks) { shellLocks.getOrPut(key) { Any() } }
 
@@ -657,6 +672,7 @@ object LinuxEnv {
                         "printf '\\n%s %s %s\\n' '$marker' \"\$__owlexai_status\" \"\$PWD\"\n"
                 )
                 val before = if (shell.pid > 0) childrenOf(shell.pid) else emptySet()
+                runningCommands[env.key] = shell to before
                 // Stopped when it prints nothing for [idleSeconds] (a server, a prompt), or after
                 // [maxSeconds] in all: a long install that keeps printing may finish.
                 val startedAt = System.currentTimeMillis()
@@ -711,6 +727,7 @@ object LinuxEnv {
                 finalCode = code
                 CommandResult(code, shown, timedOut, if (tail != null) shell.cwd else "/root")
             } } finally {
+                runningCommands.remove(env.key)
                 val prompt = "root@${env.distro.id}:${shortCwd(startCwd)}# "
                 val block = prompt + command.trimEnd() + "\n" + finalText.ifEmpty { "" }.let { if (it.isEmpty()) "" else it + "\n" } +
                     (if (finalCode != null && finalCode != 0) "[exit code $finalCode]\n" else if (finalCode == null) "[stopped]\n" else "")
