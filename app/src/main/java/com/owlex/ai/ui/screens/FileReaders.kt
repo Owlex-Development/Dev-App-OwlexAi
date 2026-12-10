@@ -309,7 +309,7 @@ private const val PAGE_HOST = "files.owlex.local"
  */
 @SuppressLint("SetJavaScriptEnabled")
 @Composable
-private fun PageReader(guestPath: String, guestFile: (String) -> File?) {
+internal fun PageReader(guestPath: String, guestFile: (String) -> File?) {
     AndroidView(
         factory = { context ->
             WebView(context).apply {

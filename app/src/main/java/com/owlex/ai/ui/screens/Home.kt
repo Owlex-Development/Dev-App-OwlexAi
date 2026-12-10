@@ -42,6 +42,7 @@ fun HomeScreen(
     /** The locked view of what Owly runs in the project's Linux [envKey]. */
     onOpenModelTerminal: (envKey: String) -> Unit,
     onOpenFiles: (envKey: String) -> Unit,
+    onOpenCode: (envKey: String) -> Unit,
     updateState: UpdateManager.State,
     onInstallUpdate: () -> Unit
 ) {
@@ -86,7 +87,8 @@ fun HomeScreen(
                         if (terms[env.key]?.running == true) onOpenModelTerminal(env.key) else onOpenTerminal(env)
                     },
                     MenuEntry(Iconsax.Global, "Browser") { onOpenBrowser(env.key, null) },
-                    MenuEntry(Iconsax.FolderOpen, "Files") { onOpenFiles(env.key) }
+                    MenuEntry(Iconsax.FolderOpen, "Files") { onOpenFiles(env.key) },
+                    MenuEntry(Iconsax.Code, "Code") { onOpenCode(env.key) }
                 )
                 ProjectChat(id, openDrawer, plusMenu, onOpenTerminal, onOpenBrowser, onGone = ::newChat, onOpen = onOpen)
             } else {
