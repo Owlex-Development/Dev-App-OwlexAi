@@ -7,6 +7,9 @@ import androidx.compose.runtime.setValue
 import com.owlex.ai.AppLog
 import java.io.File
 import com.owlex.ai.linux.LinuxEnv
+import com.owlex.ai.mcp.Mcp
+import com.owlex.ai.mcp.McpResult
+import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -42,14 +45,8 @@ data class ChatMessage(
     val attachments: List<Attachment> = emptyList(),
     /** Said, not typed: shown with a mic, its recording (if any) plays when tapped. */
     val voice: Boolean = false,
-    /** A picture Owly makes: what it shows (its file is in [attachments] once made). */
-    val image: String? = null,
-    /** Its shape, "1024x1024". */
-    val imageSize: String? = null,
-    /** While it is made: how far, 0..1. Not saved. */
-    val progress: Float? = null,
-    /** Where a copy of the picture is in Linux, "/root/images/lake-1203.jpg". */
-    val linuxPath: String? = null
+    /** For a connector's tool Owly used: its full name, "github.search_repositories"; [command] holds the arguments. */
+    val mcpTool: String? = null
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -65,6 +62,8 @@ class ChatController(
     private val store: File? = null,
     /** Called on the main thread after the messages were saved. */
     private val onSaved: (List<ChatMessage>) -> Unit = {},
+    /** Which connectors are on here: [Mcp.CHATS] or "project-<id>"; null for none. */
+    val connectorsScope: String? = null,
     private val systemPrompt: () -> String
 ) {
     val messages = mutableStateListOf<ChatMessage>()
@@ -160,7 +159,7 @@ class ChatController(
      * the model's own budget ([Quota.historyChars]), so a long chat does not use up its free
      * tokens per minute nor go past what it can read.
      */
-    private fun history(modelId: String): List<Turn> {
+    private fun history(modelId: String, tools: String = ""): List<Turn> {
         val budget = Quota.historyChars(modelId)
         // Only the newest attachments are sent again with each request: older ones are named.
         // A voice message goes as its written words: its recording is not sent again.
@@ -168,9 +167,8 @@ class ChatController(
         val inLinux = linux() != null
         val turns = messages.filter { !it.note && !it.streaming }.map {
             when {
+                it.tool && it.mcpTool != null -> Turn("user", "Result of the tool ${it.mcpTool}:\n" + it.text)
                 it.tool -> Turn("user", "Output of your command:\n" + it.text)
-                it.image != null -> Turn("assistant", "(The app showed the picture you asked for: ${it.image}" +
-                    (it.linuxPath?.let { p -> "; a copy is in Linux at $p" } ?: "") + ")")
                 it.fromUser && it.voice -> Turn("user", it.text)
                 it.fromUser -> {
                     val names = it.attachments.joinToString { a -> a.name }
@@ -190,7 +188,7 @@ class ChatController(
         while (from < turns.size - 1 && turns[from].role != "user") from++
         val kept = turns.subList(from.coerceAtMost(maxOf(turns.size - 1, 0)), turns.size)
         val note = if (from > 0) listOf(Turn("user", "(Older messages of this chat were left out to save space.)")) else emptyList()
-        return listOf(Turn("system", systemPrompt())) + note + kept
+        return listOf(Turn("system", systemPrompt() + tools)) + note + kept
     }
 
     /** One part of what the next request sends, for the usage sheet. */
@@ -218,11 +216,13 @@ class ChatController(
         val output = kept.filter { it.tool }.sumOf { tokens(it.text) + 4 }
         val files = kept.filter { it.id in withFiles }.sumOf { m -> m.attachments.sumOf { Attachments.tokensOf(it) } }
         val system = tokens(systemPrompt())
+        val connectors = tokens(toolsPrompt)
         val parts = listOf(
             ContextPart("Messages", talk),
             ContextPart("Command output", output),
             ContextPart("Attached files", files),
             ContextPart("Owly's instructions", system),
+            ContextPart("Connector tools", connectors),
             ContextPart("Left out (older)", left.sumOf { tokens(it.text) }, sent = false)
         )
         val sizes = kept.map { m ->
@@ -232,6 +232,12 @@ class ChatController(
         }.sortedByDescending { it.tokens }
         return parts to sizes
     }
+
+    /** What Owly was last told about the connectors' tools: counted in the usage sheet. */
+    private var toolsPrompt = ""
+
+    /** The Linux local connectors run in: the project's own, or the one in use. */
+    private fun connectorsLinux(): LinuxEnv.Env? = linux() ?: LinuxEnv.selectedDistro()?.let(LinuxEnv::envOf)
 
     private fun reply(model: Gemini.Model?) {
         if (model == null) {
@@ -244,13 +250,27 @@ class ChatController(
         job = scope.launch {
             busy = true
             try {
+                var tools: List<Mcp.Offered> = emptyList()
                 // The model may run Linux commands: write, run what it asked, write again.
                 for (step in 0 until MAX_COMMANDS + 1) {
                     val linux = linux()
                     val replyId = System.nanoTime()
                     messages += ChatMessage(replyId, fromUser = false, text = "", streaming = true)
+                    // Connectors: connected once per answer, their tools told to Owly.
+                    if (step == 0) {
+                        val scopeKey = connectorsScope
+                        if (scopeKey != null && Mcp.enabledFor(scopeKey).isNotEmpty()) {
+                            val (found, failed) = Mcp.toolsFor(scopeKey, connectorsLinux()) { line ->
+                                scope.launch { update(replyId) { if (it.streaming) it.copy(status = line) else it } }
+                            }
+                            update(replyId) { it.copy(status = null) }
+                            tools = found
+                            toolsPrompt = Mcp.promptFor(found) +
+                                if (failed.isNotEmpty()) "\n(These connectors could not connect now: ${failed.joinToString()}.)" else ""
+                        } else toolsPrompt = ""
+                    }
                     val latest = AtomicReference("")
-                    val stopWhen = { text: String -> (linux != null && RUN_BLOCK.containsMatchIn(text)) || IMAGE_BLOCK.containsMatchIn(text) }
+                    val stopWhen = { text: String -> (linux != null && RUN_BLOCK.containsMatchIn(text)) || (tools.isNotEmpty() && MCP_BLOCK.containsMatchIn(text)) }
                     val onText = { text: String ->
                         latest.set(text)
                         // Updates still queued after the reply ended must not undo its final text.
@@ -263,29 +283,29 @@ class ChatController(
                     }
                     var used = model
                     val stats = try {
-                        Gemini.generate(model.id, history(model.id), Gemini.temperature(), stopWhen, onText, onWait)
+                        Gemini.generate(model.id, history(model.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
                     } catch (e: Gemini.Busy) {
                         // Still busy after the retries: this reply goes to another free model.
                         val other = fallbackFor(model) ?: throw e
                         AppLog.w(TAG, "$name: ${model.id} busy, using ${other.id}")
                         used = other
                         onWait("${model.name} is busy, asking ${other.name}…")
-                        Gemini.generate(other.id, history(other.id), Gemini.temperature(), stopWhen, onText, onWait)
+                        Gemini.generate(other.id, history(other.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
                     }
                     val written = latest.get()
-                    // A picture to make: the words before the block stay, the picture comes under them.
-                    IMAGE_BLOCK.find(written)?.takeIf { RUN_BLOCK.find(written)?.let { r -> r.range.first > it.range.first } ?: true }?.let { block ->
-                        val before = written.substring(0, block.range.first).trimEnd()
-                        update(replyId) { it.copy(text = before, streaming = false, stats = "${used.name} · $stats", status = null) }
-                        AppLog.i("Chat", "$name · Owly (${used.id}): ${written.substring(0, block.range.last + 1)}")
-                        makeImage(block.groupValues[1])
-                        return@launch
-                    }
-                    val command = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
-                    // Keep the reply up to the end of the command block: what follows is made up.
-                    val shown = command?.let { written.substring(0, it.range.last + 1) } ?: written
+                    val run = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
+                    val useTool = if (tools.isNotEmpty() && step < MAX_COMMANDS) MCP_BLOCK.find(written) else null
+                    // The first block wins; what follows it is made up.
+                    val toolFirst = useTool != null && (run == null || useTool.range.first < run.range.first)
+                    val command = if (toolFirst) null else run
+                    val block = if (toolFirst) useTool else run
+                    val shown = block?.let { written.substring(0, it.range.last + 1) } ?: written
                     update(replyId) { it.copy(text = shown, streaming = false, stats = "${used.name} · $stats", status = null) }
                     AppLog.i("Chat", "$name · Owly (${used.id}): $shown")
+                    if (toolFirst) {
+                        useConnector(useTool!!.groupValues[1], tools)
+                        continue
+                    }
                     if (command == null) break
 
                     val toolId = System.nanoTime()
@@ -334,38 +354,11 @@ class ChatController(
             } finally {
                 withContext(Dispatchers.Main.immediate + NonCancellable) {
                     messages.indices.forEach { i -> if (messages[i].streaming) messages[i] = messages[i].copy(streaming = false) }
-                    messages.removeAll { !it.fromUser && !it.tool && it.image == null && it.text.isEmpty() }
+                    messages.removeAll { !it.fromUser && !it.tool && it.text.isEmpty() }
                     busy = false
                     save()
                 }
             }
-        }
-    }
-
-    /** Makes the picture [block] asks for, in a message of its own that shows it being made. */
-    private suspend fun makeImage(block: String) {
-        val request = Images.parse(block) ?: return
-        val id = System.nanoTime()
-        messages += ChatMessage(
-            id, fromUser = false, text = "", streaming = true,
-            image = request.prompt, imageSize = "${request.width}x${request.height}", progress = 0f
-        )
-        AppLog.i(TAG, "$name: making a picture: ${request.prompt.take(200)}")
-        try {
-            val file = Images.create(
-                request,
-                onProgress = { p -> scope.launch { update(id) { if (it.streaming) it.copy(progress = p) else it } } },
-                onStatus = { line -> scope.launch { update(id) { if (it.streaming) it.copy(status = line) else it } } }
-            )
-            // A copy in Linux too: the project's own, or the one in use.
-            val env = linux() ?: LinuxEnv.selectedDistro()?.let(LinuxEnv::envOf)
-            val inLinux = env?.let { withContext(Dispatchers.IO) { Images.saveToLinux(file, it) } }
-            update(id) { it.copy(streaming = false, progress = null, status = null, attachments = listOf(file), linuxPath = inLinux) }
-        } catch (e: CancellationException) {
-            throw e
-        } catch (e: Exception) {
-            AppLog.w(TAG, "$name: picture failed: ${e.message}")
-            update(id) { it.copy(streaming = false, progress = null, image = null, note = true, text = "The picture could not be made: ${e.message}") }
         }
     }
 
@@ -382,6 +375,31 @@ class ChatController(
         while (messages.size > at) messages.removeAt(messages.lastIndex)
         AppLog.i("Chat", "$name · writing an answer again")
         reply(model)
+    }
+
+    /** Runs the connector tool Owly asked for in [json], as a step of its own; its result goes back to Owly. */
+    private suspend fun useConnector(json: String, tools: List<Mcp.Offered>) {
+        val id = System.nanoTime()
+        val parsed = runCatching { JSONObject(json.trim()) }.getOrNull()
+        val name = parsed?.optString("tool")?.ifEmpty { parsed.optString("name") }.orEmpty()
+        val arguments = parsed?.optJSONObject("arguments") ?: parsed?.optJSONObject("args") ?: JSONObject()
+        val offered = Mcp.find(tools, name)
+        messages += ChatMessage(
+            id, fromUser = false, tool = true, streaming = true, text = "",
+            mcpTool = offered?.fullName ?: name.ifEmpty { "?" }, command = arguments.toString(2)
+        )
+        val result = when {
+            parsed == null -> McpResult("Could not read the block as JSON. Write {\"tool\": \"…\", \"arguments\": {…}}.", true)
+            offered == null -> McpResult("There is no tool named \"$name\". Use one of: ${tools.joinToString { it.fullName }.take(1500)}", true)
+            else -> Mcp.call(offered, connectorsLinux(), arguments)
+        }
+        AppLog.log(if (result.isError) "W" else "I", "Chat", "$name · tool ${offered?.fullName ?: name}${if (result.isError) " failed" else ""}:\n${forModel(result.text, 1500)}")
+        update(id) {
+            it.copy(
+                text = forModel(result.text, 6000), streaming = false,
+                exitCode = if (result.isError) 1 else 0, output = result.text.take(60_000)
+            )
+        }
     }
 
     /** Another free model to ask when [model] stays busy: Flash for Flash-Lite and the other way round. */
@@ -425,8 +443,8 @@ class ChatController(
         const val HISTORY_CHARS = 48_000
         /** A command for Linux: a fenced block marked run. */
         val RUN_BLOCK = Regex("```run[ \\t]*\\n([\\s\\S]*?)\\n?```")
-        /** A picture to make: a fenced block marked image. */
-        val IMAGE_BLOCK = Regex("```image[ \\t]*\\n([\\s\\S]*?)\\n?```")
+        /** A connector tool to use: a fenced block marked mcp with JSON. */
+        val MCP_BLOCK = Regex("```mcp[ \\t]*\\n([\\s\\S]*?)\\n?```")
     }
 }
 
@@ -486,4 +504,4 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
 internal const val CHAT_PROMPT =
     "You are Owly, a helpful assistant in the OwlexAi app. Answer in the language the user writes in. " +
         "Be clear and concise. Format answers with Markdown when it helps: headings, lists, tables, " +
-        "and fenced code blocks with the language." + Images.PROMPT
+        "and fenced code blocks with the language."

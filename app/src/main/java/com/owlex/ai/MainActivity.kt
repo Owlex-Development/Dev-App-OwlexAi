@@ -37,7 +37,7 @@ import com.owlex.ai.ui.theme.ThemeMode
 import com.owlex.ai.update.UpdateManager
 
 /** Main is the chat with its drawer; the other screens open from the drawer and menus. */
-private enum class Screen { Main, Settings, Log, Terminal, Linux, Projects, ModelTerminal, Browser, Files, Code }
+private enum class Screen { Main, Settings, Log, Terminal, Linux, Projects, ModelTerminal, Browser, Files, Code, Connectors }
 
 class MainActivity : ComponentActivity() {
 
@@ -123,6 +123,7 @@ class MainActivity : ComponentActivity() {
                                     }
                                     Place.Files -> { filesEnv = null; open(Screen.Files) }
                                     Place.Code -> { codeEnv = null; codeFile = null; open(Screen.Code) }
+                                    Place.Connectors -> open(Screen.Connectors)
                                     Place.Settings -> open(Screen.Settings)
                                 }
                             },
@@ -165,6 +166,7 @@ class MainActivity : ComponentActivity() {
                             onEditInCode = { path -> codeEnv = filesEnv; codeFile = path; open(Screen.Code) }
                         )
                         Screen.Code -> IdeScreen(envKey = codeEnv, startFile = codeFile, onBack = ::back, onOpenTerminal = { env -> terminalEnv = env; open(Screen.Terminal) })
+                        Screen.Connectors -> ConnectorsScreen(onBack = ::back)
                         Screen.Linux -> LinuxScreen(onBack = ::back, onOpenTerminal = { terminalEnv = null; open(Screen.Terminal) })
                     }
                 }

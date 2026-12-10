@@ -88,11 +88,12 @@ object Projects {
             name = "project ${project.id}",
             scope = mainScope,
             linux = { envOf(project) },
-            store = File(dirOf(project.id), "chat.json")
+            store = File(dirOf(project.id), "chat.json"),
+            connectorsScope = "project-${project.id}"
         ) {
             "You are Owly, a helpful assistant in the OwlexAi app. " +
                 "You are working on the user's project \"${project.name}\". Answer in the language the user " +
-                "writes in. Be clear and concise. Format answers with Markdown when it helps." + com.owlex.ai.llm.Images.PROMPT +
+                "writes in. Be clear and concise. Format answers with Markdown when it helps." +
                 (envOf(project)?.let { linuxPrompt(it) + " This Linux belongs to this project only." } ?: "")
         }
     }

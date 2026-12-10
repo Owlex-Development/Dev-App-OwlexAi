@@ -50,7 +50,7 @@ import com.owlex.ai.ui.theme.OwlexType
 import com.owlex.ai.update.UpdateManager
 
 /** Where the drawer can take the user. */
-enum class Place { Projects, Linux, Terminal, Browser, Files, Code, Settings }
+enum class Place { Projects, Linux, Terminal, Browser, Files, Code, Connectors, Settings }
 
 /**
  * The side drawer: the wordmark and search, the apps (Chats, Projects, Linux, Terminal,
@@ -111,6 +111,7 @@ fun DrawerContent(
                 item { DrawerRow(Iconsax.Global, "Browser", false) { onOpen(Place.Browser) } }
                 item { DrawerRow(Iconsax.FolderOpen, "Files", false) { onOpen(Place.Files) } }
                 item { DrawerRow(Iconsax.Code, "Code", false) { onOpen(Place.Code) } }
+                item { DrawerRow(Iconsax.Plugin, "Connectors", false) { onOpen(Place.Connectors) } }
                 item { DrawerRow(Iconsax.Setting, "Settings", false) { onOpen(Place.Settings) } }
                 when (updateState) {
                     is UpdateManager.State.Ready -> item {

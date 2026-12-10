@@ -149,13 +149,17 @@ fun ChatScreen(
     /** Shown instead of the conversation, for a project whose Linux is not ready. */
     blocker: (@Composable () -> Unit)? = null,
     /** Opens Code on the project, where a file Owly writes shows as it is written. */
-    onOpenCode: (() -> Unit)? = null
+    onOpenCode: (() -> Unit)? = null,
+    /** Which connectors this chat uses ([com.owlex.ai.mcp.Mcp.CHATS] or "project-<id>"), and the page to manage them. */
+    connectorsScope: String? = null,
+    onOpenConnectors: () -> Unit = {}
 ) {
     val model = selectedModel()
     var input by rememberSaveable { mutableStateOf("") }
     var menuOpen by remember { mutableStateOf(false) }
     var picking by remember { mutableStateOf(false) }
     var adding by remember { mutableStateOf(false) }
+    var connectorsOpen by remember { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     // Files picked for the next message, shown in the input box until it is sent.
@@ -360,8 +364,13 @@ fun ChatScreen(
                 adding = false
                 runCatching { files.launch(arrayOf("*/*")) }
             },
-            more = plusMenu
+            more = plusMenu + listOfNotNull(
+                connectorsScope?.let { MenuEntry(Iconsax.Plugin, "Connectors") { adding = false; connectorsOpen = true } }
+            )
         )
+    }
+    if (connectorsOpen && connectorsScope != null) {
+        ChatConnectorsSheet(connectorsScope, onDismiss = { connectorsOpen = false }, onManage = { connectorsOpen = false; onOpenConnectors() })
     }
 }
 

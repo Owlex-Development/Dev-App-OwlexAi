@@ -1,0 +1,369 @@
+package com.owlex.ai.mcp
+
+import android.content.Context
+import com.owlex.ai.AppLog
+import com.owlex.ai.linux.LinuxEnv
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.time.LocalDate
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.TimeUnit
+
+/**
+ * A connector the user added: where it is (an address, or a program to run in Linux), the
+ * keys it needs, and where it is on: every plain chat ([CHATS]) and/or chosen projects
+ * ("project-<id>").
+ */
+data class McpServer(
+    val id: String,
+    val name: String,
+    val brand: String,
+    val url: String? = null,
+    val command: String? = null,
+    val runtime: McpCatalog.Runtime? = null,
+    /** Values of the catalog's fields, or of a custom connector's key. Kept on this phone. */
+    val values: Map<String, String> = emptyMap(),
+    val enabledIn: Set<String> = emptySet(),
+    /** A custom connector's own header, e.g. "Authorization". */
+    val header: String? = null,
+    val prefix: String = ""
+) {
+    val local: Boolean get() = command != null
+    val catalog: McpCatalog.Entry? get() = McpCatalog.byId(id)
+}
+
+/**
+ * The user's connectors (MCP servers): kept in the app's private files, connected when a
+ * chat needs them, their tools offered to Owly, their use counted per day.
+ */
+object Mcp {
+    private const val TAG = "Mcp"
+    /** Where a connector is on in every chat outside projects. */
+    const val CHATS = "chats"
+
+    sealed interface Status {
+        data object Off : Status
+        data class Connecting(val line: String) : Status
+        data class Ready(val tools: List<McpTool>) : Status
+        data class Failed(val reason: String) : Status
+    }
+
+    /** Calls of one connector today. */
+    data class Usage(val calls: Int = 0, val errors: Int = 0, val chars: Long = 0, val last: Long = 0)
+
+    private lateinit var app: Context
+    private val file: File get() = File(app.filesDir, "connectors.json")
+
+    private val _servers = MutableStateFlow<List<McpServer>>(emptyList())
+    val servers: StateFlow<List<McpServer>> = _servers.asStateFlow()
+
+    private val _status = MutableStateFlow<Map<String, Status>>(emptyMap())
+    /** Of each connection: "<id>" for remote ones, "<id>@<linux>" for local ones. */
+    val status: StateFlow<Map<String, Status>> = _status.asStateFlow()
+
+    private val _usage = MutableStateFlow<Map<String, Usage>>(emptyMap())
+    val usage: StateFlow<Map<String, Usage>> = _usage.asStateFlow()
+
+    private val connections = ConcurrentHashMap<String, McpConnection>()
+    private val locks = ConcurrentHashMap<String, Mutex>()
+
+    fun init(context: Context) {
+        app = context.applicationContext
+        _servers.value = runCatching { read() }.getOrElse { AppLog.w(TAG, "Could not read connectors: ${it.message}"); emptyList() }
+        _usage.value = readUsage()
+    }
+
+    // ---- The list ----
+
+    fun add(server: McpServer) {
+        _servers.update { list -> list.filter { it.id != server.id } + server }
+        save()
+        AppLog.i(TAG, "Added ${server.name}${if (server.local) " (runs in Linux)" else ""}")
+    }
+
+    fun update(id: String, change: (McpServer) -> McpServer) {
+        _servers.update { list -> list.map { if (it.id == id) change(it) else it } }
+        save()
+        disconnect(id)
+    }
+
+    fun remove(id: String) {
+        disconnect(id)
+        _servers.update { list -> list.filter { it.id != id } }
+        save()
+        AppLog.i(TAG, "Removed $id")
+    }
+
+    fun setEnabled(id: String, scope: String, on: Boolean) {
+        _servers.update { list -> list.map { if (it.id == id) it.copy(enabledIn = if (on) it.enabledIn + scope else it.enabledIn - scope) else it } }
+        save()
+    }
+
+    fun byId(id: String): McpServer? = _servers.value.firstOrNull { it.id == id }
+
+    fun enabledFor(scope: String): List<McpServer> = _servers.value.filter { scope in it.enabledIn }
+
+    /** The key a connection goes by: local programs run once per Linux. */
+    fun keyOf(server: McpServer, env: LinuxEnv.Env?): String = if (server.local) "${server.id}@${env?.key ?: "-"}" else server.id
+
+    /** The newest status of [server] in any Linux. */
+    fun statusOf(server: McpServer): Status {
+        val all = _status.value
+        return all[server.id] ?: all.entries.filter { it.key.startsWith(server.id + "@") }.map { it.value }
+            .let { s -> s.firstOrNull { it is Status.Ready } ?: s.firstOrNull { it is Status.Connecting } ?: s.firstOrNull() } ?: Status.Off
+    }
+
+    private fun setStatus(key: String, s: Status) = _status.update { it + (key to s) }
+
+    // ---- Connecting ----
+
+    /**
+     * The live connection of [server] (in [env] for a local one), connecting if needed;
+     * [onLine] hears what it is doing ("Installing Node.js…").
+     */
+    suspend fun connect(server: McpServer, env: LinuxEnv.Env?, onLine: (String) -> Unit = {}): McpConnection {
+        val key = keyOf(server, env)
+        val lock = locks.getOrPut(key) { Mutex() }
+        return lock.withLock {
+            connections[key]?.takeIf { it.alive }?.let { return@withLock it }
+            connections.remove(key)?.close()
+            try {
+                val c = if (server.local) startLocal(server, env ?: throw McpError("Needs a Linux: install one in Linux first"), key, onLine)
+                else {
+                    fun say(line: String) { setStatus(key, Status.Connecting(line)); onLine(line) }
+                    say("Connecting to ${server.name}…")
+                    HttpMcp(server.url!!, headersOf(server)).also { it.initialize(30_000) }
+                }
+                val tools = c.listTools()
+                connections[key] = c
+                setStatus(key, Status.Ready(tools))
+                AppLog.i(TAG, "${server.name} connected${env?.let { " in ${it.key}" } ?: ""}: ${tools.size} tools")
+                c
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                val reason = e.message ?: e.javaClass.simpleName
+                setStatus(key, Status.Failed(reason))
+                AppLog.w(TAG, "${server.name} failed: $reason")
+                throw if (e is McpError) e else McpError(reason)
+            }
+        }
+    }
+
+    private suspend fun startLocal(server: McpServer, env: LinuxEnv.Env, key: String, onLine: (String) -> Unit): McpConnection {
+        fun say(line: String) { setStatus(key, Status.Connecting(line)); onLine(line) }
+        server.runtime?.let { runtime ->
+            if (!shell(env, McpCatalog.checkOf(runtime), 30)) {
+                say("Installing ${runtime.label} in ${env.distro.name}…")
+                AppLog.i(TAG, "Installing ${runtime.label} in ${env.key} for ${server.name}")
+                shell(env, McpCatalog.setupOf(runtime), 900)
+                if (!shell(env, McpCatalog.checkOf(runtime), 30)) throw McpError("Could not install ${runtime.label} in ${env.distro.name}")
+            }
+        }
+        say("Starting ${server.name}…")
+        val vars = server.catalog?.fields?.mapNotNull { f -> f.env?.let { name -> server.values[f.key]?.takeIf { it.isNotBlank() }?.let { name to it } } }?.toMap().orEmpty()
+        val c = StdioMcp(env, server.command!!, vars, server.id)
+        withContext(Dispatchers.IO) { c.start() }
+        // The first start downloads the program: it can take minutes.
+        c.initialize(300_000)
+        return c
+    }
+
+    /** Runs [command] in [env] apart from the model's shell; true when it ends with 0. */
+    private suspend fun shell(env: LinuxEnv.Env, command: String, seconds: Long): Boolean = withContext(Dispatchers.IO) {
+        runCatching {
+            val p = ProcessBuilder(LinuxEnv.prootArgs(env, listOf(LinuxEnv.shellOf(env), "-lc", command), term = "dumb"))
+                .redirectErrorStream(true)
+                .also { it.environment().putAll(LinuxEnv.hostEnv()) }
+                .start()
+            Thread { runCatching { p.inputStream.bufferedReader().forEachLine { } } }.start()
+            if (!p.waitFor(seconds, TimeUnit.SECONDS)) { p.destroy(); false } else p.exitValue() == 0
+        }.getOrDefault(false)
+    }
+
+    private fun headersOf(server: McpServer): Map<String, String> {
+        val out = mutableMapOf<String, String>()
+        server.catalog?.fields?.forEach { f ->
+            val v = server.values[f.key]?.takeIf { it.isNotBlank() } ?: return@forEach
+            f.header?.let { out[it] = f.prefix + v }
+        }
+        if (server.catalog == null && server.header != null) server.values["token"]?.takeIf { it.isNotBlank() }?.let { out[server.header] = server.prefix + it }
+        return out
+    }
+
+    private val checks = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
+
+    /** Connects [id] again now (a local one in the Linux in use, or [env]), to show its tools. */
+    fun check(id: String, env: LinuxEnv.Env? = null) {
+        val server = byId(id) ?: return
+        disconnect(id)
+        checks.launch {
+            runCatching { connect(server, env ?: LinuxEnv.selectedDistro()?.let(LinuxEnv::envOf)) }
+        }
+    }
+
+    fun disconnect(id: String) {
+        connections.keys.filter { it == id || it.startsWith("$id@") }.forEach { k ->
+            connections.remove(k)?.close()
+            _status.update { it - k }
+        }
+    }
+
+    // ---- Tools for a chat ----
+
+    /** A tool as Owly sees it: "github.search_repositories". */
+    data class Offered(val server: McpServer, val tool: McpTool) {
+        val fullName: String get() = server.id.replace(Regex("[^a-zA-Z0-9_-]"), "_") + "." + tool.name
+    }
+
+    /**
+     * The tools of the connectors on in [scope], connecting them ([env]: the Linux local ones
+     * run in). One that cannot connect is left out and named in the second list.
+     */
+    suspend fun toolsFor(scope: String, env: LinuxEnv.Env?, onLine: (String) -> Unit = {}): Pair<List<Offered>, List<String>> {
+        val offered = mutableListOf<Offered>()
+        val failed = mutableListOf<String>()
+        for (s in enabledFor(scope)) {
+            try {
+                connect(s, env, onLine)
+                (_status.value[keyOf(s, env)] as? Status.Ready)?.tools?.forEach { offered += Offered(s, it) }
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                failed += "${s.name} (${e.message})"
+            }
+        }
+        return offered to failed
+    }
+
+    /** Runs [tool] with [arguments]; counted in today's use. */
+    suspend fun call(offered: Offered, env: LinuxEnv.Env?, arguments: JSONObject): McpResult {
+        val started = System.currentTimeMillis()
+        return try {
+            val c = connect(offered.server, env)
+            val r = c.callTool(offered.tool.name, arguments)
+            count(offered.server.id, r.isError, r.text.length)
+            AppLog.i(TAG, "${offered.fullName} ${if (r.isError) "failed" else "ok"} in ${System.currentTimeMillis() - started} ms, ${r.text.length} chars")
+            r
+        } catch (e: Exception) {
+            if (e is kotlinx.coroutines.CancellationException) throw e
+            count(offered.server.id, true, 0)
+            AppLog.w(TAG, "${offered.fullName} failed: ${e.message}")
+            // A dropped connection is made again next time.
+            disconnect(offered.server.id)
+            McpResult("The tool could not run: ${e.message}", true)
+        }
+    }
+
+    /** Tells Owly about [tools]: how to call them and what each needs. */
+    fun promptFor(tools: List<Offered>): String {
+        if (tools.isEmpty()) return ""
+        val perTool = (14_000 / tools.size).coerceIn(160, 600)
+        val list = tools.joinToString("\n") { o ->
+            val schema = o.tool.schema
+            val props = schema.optJSONObject("properties")
+            val required = schema.optJSONArray("required")?.let { a -> (0 until a.length()).map { a.getString(it) }.toSet() }.orEmpty()
+            val args = props?.keys()?.asSequence()?.joinToString("; ") { k ->
+                val p = props.optJSONObject(k)
+                val type = p?.optString("type")?.ifEmpty { null } ?: "any"
+                val d = p?.optString("description").orEmpty().replace('\n', ' ').take(90)
+                "$k ($type${if (k in required) ", required" else ""})${if (d.isNotEmpty()) ": $d" else ""}"
+            }.orEmpty()
+            val line = "- ${o.fullName} — ${o.tool.description.replace('\n', ' ')}"
+            (line.take(perTool) + if (args.isNotEmpty()) " Arguments: ${args.take(perTool)}" else "")
+        }
+        return "\n\nConnectors (MCP tools) are on in this chat. To use one, write one fenced block marked mcp holding JSON " +
+            "with the tool's full name and its arguments, then stop and wait:\n" +
+            "```mcp\n{\"tool\": \"${tools.first().fullName}\", \"arguments\": {}}\n```\n" +
+            "The app runs it and sends you the result; then continue. One block at a time. Use them when they help " +
+            "answer; never invent their results. Tools:\n$list"
+    }
+
+    fun find(tools: List<Offered>, name: String): Offered? =
+        tools.firstOrNull { it.fullName == name } ?: tools.firstOrNull { it.tool.name == name } ?: tools.firstOrNull { name.endsWith("." + it.tool.name) }
+
+    // ---- Use per day ----
+
+    private var usageDay = ""
+
+    private fun count(id: String, error: Boolean, chars: Int) {
+        val today = LocalDate.now().toString()
+        // A new day starts from nothing.
+        if (usageDay != today) { _usage.value = emptyMap(); usageDay = today }
+        _usage.update { all ->
+            val u = all[id] ?: Usage()
+            all + (id to u.copy(calls = u.calls + 1, errors = u.errors + if (error) 1 else 0, chars = u.chars + chars, last = System.currentTimeMillis()))
+        }
+        saveUsage()
+    }
+
+    private val usagePrefs get() = app.getSharedPreferences("mcp_usage", Context.MODE_PRIVATE)
+
+    private fun readUsage(): Map<String, Usage> {
+        val p = usagePrefs
+        usageDay = LocalDate.now().toString()
+        if (p.getString("day", null) != usageDay) return emptyMap()
+        val json = runCatching { JSONObject(p.getString("data", "{}")!!) }.getOrNull() ?: return emptyMap()
+        return json.keys().asSequence().associateWith { k ->
+            val o = json.getJSONObject(k)
+            Usage(o.optInt("calls"), o.optInt("errors"), o.optLong("chars"), o.optLong("last"))
+        }
+    }
+
+    /** Today's use, after midnight empty again. */
+    fun usageToday(): Map<String, Usage> = if (usageDay == LocalDate.now().toString()) _usage.value else emptyMap()
+
+    private fun saveUsage() {
+        val json = JSONObject()
+        _usage.value.forEach { (k, u) -> json.put(k, JSONObject().put("calls", u.calls).put("errors", u.errors).put("chars", u.chars).put("last", u.last)) }
+        usagePrefs.edit().putString("day", usageDay).putString("data", json.toString()).apply()
+    }
+
+    // ---- Kept on this phone ----
+
+    private fun read(): List<McpServer> {
+        if (!file.exists()) return emptyList()
+        val a = JSONArray(file.readText())
+        return (0 until a.length()).map { a.getJSONObject(it) }.map { o ->
+            McpServer(
+                id = o.getString("id"),
+                name = o.getString("name"),
+                brand = o.optString("brand", "Mcp"),
+                url = o.optString("url").ifEmpty { null },
+                command = o.optString("command").ifEmpty { null },
+                runtime = o.optString("runtime").ifEmpty { null }?.let { r -> McpCatalog.Runtime.entries.firstOrNull { it.name == r } },
+                values = o.optJSONObject("values")?.let { v -> v.keys().asSequence().associateWith { v.getString(it) } }.orEmpty(),
+                enabledIn = o.optJSONArray("on")?.let { on -> (0 until on.length()).map { on.getString(it) }.toSet() }.orEmpty(),
+                header = o.optString("header").ifEmpty { null },
+                prefix = o.optString("prefix")
+            )
+        }
+    }
+
+    private fun save() {
+        val a = JSONArray()
+        _servers.value.forEach { s ->
+            a.put(JSONObject().apply {
+                put("id", s.id); put("name", s.name); put("brand", s.brand)
+                s.url?.let { put("url", it) }
+                s.command?.let { put("command", it) }
+                s.runtime?.let { put("runtime", it.name) }
+                put("values", JSONObject(s.values))
+                put("on", JSONArray(s.enabledIn.toList()))
+                s.header?.let { put("header", it) }
+                if (s.prefix.isNotEmpty()) put("prefix", s.prefix)
+            })
+        }
+        val tmp = File(file.path + ".tmp")
+        tmp.writeText(a.toString())
+        tmp.renameTo(file)
+    }
+}

@@ -63,7 +63,7 @@ import kotlin.math.roundToInt
 private val Blue = Color(0xFF2F7BE0)
 private val BlueTrack = Color(0xFFCFE0F7)
 private val GreyTrack = Color(0xFFEAEAE7)
-private val partColors = listOf(Color(0xFF2F7BE0), Color(0xFFE8693A), Color(0xFF2BB07F), Color(0xFF8A8A88), Color(0xFFC8C8C2))
+private val partColors = listOf(Color(0xFF2F7BE0), Color(0xFFE8693A), Color(0xFF2BB07F), Color(0xFF8A8A88), Color(0xFF8E5BD6), Color(0xFFC8C8C2))
 
 /** How much of today's free requests the model has used, 0 to 1. */
 private fun todayShare(modelId: String): Float =
@@ -279,6 +279,29 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                 LimitCard("Requests", minute.requests.toFloat() / limits.rpm, "${minute.requests} of ${limits.rpm} · $again")
                 Spacer(Modifier.height(OwlexSpace.md))
                 LimitCard("Tokens", minute.tokens.toFloat() / limits.tpm, "${tokensText(minute.tokens.toLong())} of ${tokensText(limits.tpm.toLong())} · $again")
+
+                // ---- Connectors ----
+                val connectors by com.owlex.ai.mcp.Mcp.servers.collectAsState()
+                val connectorUse by com.owlex.ai.mcp.Mcp.usage.collectAsState()
+                if (connectors.isNotEmpty()) {
+                    Spacer(Modifier.height(OwlexSpace.lg))
+                    Card {
+                        Text("Connectors today", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+                        Spacer(Modifier.height(OwlexSpace.sm))
+                        connectors.forEach { c ->
+                            val u = connectorUse[c.id]
+                            Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                BrandTile(c.brand, 28.dp)
+                                Spacer(Modifier.width(OwlexSpace.sm))
+                                Text(c.name, Modifier.weight(1f), style = OwlexType.Label, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(
+                                    if (u == null || u.calls == 0) "Not used" else "${u.calls} call${if (u.calls == 1) "" else "s"}${if (u.errors > 0) " · ${u.errors} failed" else ""}",
+                                    style = OwlexType.Label, color = if ((u?.errors ?: 0) > 0) OwlexColors.Error else OwlexColors.TextSecondary
+                                )
+                            }
+                        }
+                    }
+                }
 
                 // ---- By model ----
                 Spacer(Modifier.height(OwlexSpace.lg))

@@ -70,6 +70,7 @@ object Chats {
             scope = scope,
             store = File(dir, "$id.json"),
             onSaved = { messages -> saved(id, messages) },
+            connectorsScope = com.owlex.ai.mcp.Mcp.CHATS,
             systemPrompt = { CHAT_PROMPT }
         )
     }

@@ -5,6 +5,7 @@ import kotlinx.coroutines.launch
 import androidx.compose.foundation.horizontalScroll
 
 import com.owlex.ai.ui.theme.Iconsax
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
@@ -123,7 +124,7 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
         val answer = messages.subList(i, end)
         val isLastAnswer = end == messages.size
         // A step is a command, or a reply that asked for one (its command row comes next).
-        val lastStep = answer.indexOfLast { it.tool || (!it.note && it.text.contains("```run")) }
+        val lastStep = answer.indexOfLast { it.tool || (!it.note && (it.text.contains("```run") || it.text.contains("```mcp"))) }
         if (lastStep >= 0) {
             val steps = answer.subList(0, lastStep + 1).filter { !it.note }
             if (steps.isNotEmpty()) {
@@ -223,7 +224,7 @@ internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenera
 
 /** A reply as shown: the ```run block it ends with is drawn as a command row instead. */
 private fun shownText(text: String): String {
-    val at = text.indexOf("```run")
+    val at = listOf(text.indexOf("```run"), text.indexOf("```mcp")).filter { it >= 0 }.minOrNull() ?: -1
     return if (at < 0) text else text.substring(0, at).trimEnd()
 }
 
@@ -349,16 +350,7 @@ private fun AssistantMessage(
         Text(message.text, Modifier.fillMaxWidth(), style = OwlexType.Body, color = OwlexColors.TextTertiary)
         return
     }
-    if (message.image != null) {
-        Column(Modifier.fillMaxWidth()) {
-            ImageCard(message)
-            if (!message.streaming && showActions) {
-                Spacer(Modifier.height(OwlexSpace.xs))
-                ImageActions(message, canRegenerate, onRegenerate)
-            }
-        }
-        return
-    }
+
     val context = LocalContext.current
     val shown = smoothText(message.id, shownText(message.text), message.streaming)
     Column(Modifier.fillMaxWidth()) {
@@ -402,7 +394,8 @@ private fun actionOf(command: String): Action {
 /** "Ran 3 commands, wrote 2 files, created a folder". */
 private fun summary(tools: List<ChatMessage>): String {
     var commands = 0; var files = 0; var folders = 0
-    tools.forEach {
+    val used = tools.mapNotNull { it.mcpTool }.map(::connectorName).distinct()
+    tools.filter { it.mcpTool == null }.forEach {
         when (actionOf(it.command.orEmpty())) {
             is Action.WriteFile -> files++
             is Action.MakeDir -> folders++
@@ -414,12 +407,14 @@ private fun summary(tools: List<ChatMessage>): String {
         if (commands > 0) add("ran " + count(commands, "a command", "commands"))
         if (files > 0) add("wrote " + count(files, "a file", "files"))
         if (folders > 0) add("created " + count(folders, "a folder", "folders"))
+        if (used.isNotEmpty()) add("used " + used.joinToString(", "))
     }
     return parts.joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Worked" }
 }
 
 /** One step's line while it happens: "Running `python3 app.py`", "Writing app.py". */
 private fun liveLabel(step: ChatMessage): String = when {
+    step.tool && step.mcpTool != null -> "Using ${connectorName(step.mcpTool)}"
     step.tool -> when (val a = actionOf(step.command.orEmpty())) {
         is Action.WriteFile -> "Writing ${a.path.substringAfterLast('/')}"
         is Action.MakeDir -> "Creating ${a.path}"
@@ -485,7 +480,9 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
     val said = if (step.tool) "" else smoothText(step.id, shownText(step.text), step.streaming)
     val live = if (!step.tool && step.streaming) remember(step.text) { liveWriteOf(step.text) } else null
     if (!step.tool && said.isBlank() && live == null) return
+    val brand = step.mcpTool?.let(::brandOf)
     val icon = when {
+        brand != null -> brand.icon
         !step.tool -> Iconsax.MessageText
         else -> when (actionOf(step.command.orEmpty())) {
             is Action.WriteFile -> Iconsax.Document
@@ -501,7 +498,7 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
                 Modifier.padding(top = 2.dp).size(20.dp).clip(CircleShape).background(OwlexColors.Fill),
                 contentAlignment = Alignment.Center
             ) {
-                Icon(icon, null, Modifier.size(12.dp), tint = OwlexColors.TextTertiary)
+                Icon(icon, null, Modifier.size(12.dp), tint = brand?.color?.takeIf { it.luminance() in 0.12f..0.85f } ?: if (brand != null) OwlexColors.TextPrimary else OwlexColors.TextTertiary)
             }
         }
         Spacer(Modifier.width(OwlexSpace.sm))
@@ -518,6 +515,7 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
 /** A command in the timeline: its line, and a tap shows the file it wrote or the terminal. */
 @Composable
 private fun ToolStep(step: ChatMessage) {
+    if (step.mcpTool != null) { ConnectorStep(step); return }
     val command = step.command ?: return
     val action = remember(command) { actionOf(command) }
     val running = step.streaming
@@ -697,7 +695,7 @@ private fun Terminal(message: ChatMessage, command: String, running: Boolean) {
     }
 }
 
-private val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
+internal val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.sp, lineHeight = 17.sp)
 
 @Composable
 private fun ReplyAction(icon: ImageVector, description: String, onClick: () -> Unit) {
@@ -865,6 +863,93 @@ private fun LiveFile(key: Long, path: String, written: String, cwd: String?, onO
                 Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = 10.dp),
                 style = MonoStyle
             )
+        }
+    }
+}
+
+
+/** "GitHub" for "github.search_repositories": the connector's own name. */
+internal fun connectorName(fullName: String): String {
+    val id = fullName.substringBefore('.')
+    return com.owlex.ai.mcp.Mcp.byId(id)?.name ?: com.owlex.ai.mcp.McpCatalog.byId(id)?.name ?: id
+}
+
+private fun brandOf(fullName: String): com.owlex.ai.ui.theme.Brands.Brand {
+    val id = fullName.substringBefore('.')
+    val name = com.owlex.ai.mcp.Mcp.byId(id)?.brand ?: com.owlex.ai.mcp.McpCatalog.byId(id)?.brand
+    return com.owlex.ai.ui.theme.Brands.byName(name) ?: com.owlex.ai.ui.theme.Brands.Mcp
+}
+
+/** A connector's tool in the timeline: "Used GitHub · search_repositories"; a tap shows what went in and came back. */
+@Composable
+private fun ConnectorStep(step: ChatMessage) {
+    val full = step.mcpTool ?: return
+    val running = step.streaming
+    val failed = !running && step.exitCode != null && step.exitCode != 0
+    var open by rememberSaveable(step.id) { mutableStateOf(false) }
+    val expanded = open || running
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !running) { open = !open }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(if (running) "Using" else "Used", style = OwlexType.Body, color = OwlexColors.TextSecondary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    connectorName(full) + " · " + full.substringAfter('.'),
+                    Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(OwlexColors.Fill)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = MonoStyle.copy(fontSize = 13.sp),
+                    color = if (failed) OwlexColors.Error else OwlexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(if (expanded) 0f else -90f), tint = OwlexColors.TextTertiary)
+            }
+            AnimatedVisibility(expanded) {
+                val shape = RoundedCornerShape(12.dp)
+                Column(
+                    Modifier
+                        .padding(top = OwlexSpace.xs)
+                        .fillMaxWidth()
+                        .clip(shape)
+                        .background(OwlexColors.Fill)
+                        .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+                ) {
+                    val args = step.command?.takeIf { it.isNotBlank() && it != "{}" }
+                    if (args != null) {
+                        Text("Arguments", Modifier.padding(start = OwlexSpace.md, top = 8.dp), style = OwlexType.Hint, color = OwlexColors.TextHint)
+                        Text(args, Modifier.padding(horizontal = OwlexSpace.md, vertical = 6.dp), style = MonoStyle, color = OwlexColors.TextSecondary)
+                        Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
+                    }
+                    if (running) {
+                        Row(Modifier.padding(OwlexSpace.md), verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = OwlexColors.TextTertiary)
+                            Spacer(Modifier.width(6.dp))
+                            Text("Waiting for ${connectorName(full)}…", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
+                        }
+                    } else {
+                        Text(if (failed) "Error" else "Result", Modifier.padding(start = OwlexSpace.md, top = 8.dp), style = OwlexType.Hint, color = OwlexColors.TextHint)
+                        SelectionContainer {
+                            Text(
+                                (step.output ?: step.text).take(20_000),
+                                Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(max = 360.dp)
+                                    .verticalScroll(rememberScrollState())
+                                    .padding(horizontal = OwlexSpace.md, vertical = 6.dp),
+                                style = MonoStyle,
+                                color = if (failed) OwlexColors.Error else OwlexColors.TextPrimary
+                            )
+                        }
+                    }
+                }
+            }
         }
     }
 }

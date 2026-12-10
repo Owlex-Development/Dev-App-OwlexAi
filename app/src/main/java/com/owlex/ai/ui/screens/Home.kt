@@ -117,7 +117,9 @@ private fun PlainChat(id: String, openDrawer: () -> Unit, plusMenu: List<MenuEnt
         ),
         plusMenu = plusMenu,
         onOpenDrawer = openDrawer,
-        onOpenSettings = { onOpen(Place.Settings) }
+        onOpenSettings = { onOpen(Place.Settings) },
+        connectorsScope = com.owlex.ai.mcp.Mcp.CHATS,
+        onOpenConnectors = { onOpen(Place.Connectors) }
     )
     if (renaming && saved != null) {
         RenameDialog(saved.title, { renaming = false }) { Chats.rename(id, it); renaming = false }
@@ -179,6 +181,8 @@ private fun ProjectChat(
         onOpenDrawer = openDrawer,
         onOpenSettings = { onOpen(Place.Settings) },
         onOpenCode = { onOpenCode("project-${project.id}") },
+        connectorsScope = "project-${project.id}",
+        onOpenConnectors = { onOpen(Place.Connectors) },
         blocker = when (state) {
             is Projects.State.Creating -> {
                 { ProjectBlocker("Setting up ${project.distro?.name ?: "Linux"} for ${project.name}", "${state.files} files copied", working = true) }

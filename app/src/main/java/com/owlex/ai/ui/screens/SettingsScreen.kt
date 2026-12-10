@@ -106,10 +106,6 @@ fun SettingsScreen(
             GoogleAiGroup()
 
             Spacer(Modifier.height(OwlexSpace.xl))
-            SectionLabel("Pictures")
-            PicturesGroup()
-
-            Spacer(Modifier.height(OwlexSpace.xl))
             SectionLabel("Replies")
             Group {
                 ChoiceRow(
@@ -419,82 +415,6 @@ private fun GoogleAiGroup() {
                 TextButton(onClick = { editing = false }, enabled = !checking) {
                     Text("Cancel", style = OwlexType.Body, color = OwlexColors.TextSecondary)
                 }
-            }
-        )
-    }
-}
-
-
-/**
- * Pictures Owly makes: free, or with the user's own Pollinations key at full size and with
- * no logo. The key stays on this phone and goes only to Pollinations, in a header.
- */
-@Composable
-private fun PicturesGroup() {
-    val context = LocalContext.current
-    var hasKey by remember { mutableStateOf(com.owlex.ai.Settings.imagesKey(context) != null) }
-    var editing by remember { mutableStateOf(false) }
-    Group {
-        if (hasKey) {
-            ActionRow(Iconsax.ImageIcon, "Full size", "Pictures are drawn at 2048 pixels, with no logo · tap to change the key") { editing = true }
-            Divider()
-            ActionRow(Iconsax.Trash, "Remove the key", "Back to free pictures") {
-                com.owlex.ai.Settings.setImagesKey(context, null)
-                hasKey = false
-                Toast.makeText(context, "Key removed", Toast.LENGTH_SHORT).show()
-            }
-        } else {
-            ActionRow(Iconsax.ImageIcon, "Free pictures", "Drawn at 768 pixels, enlarged to 2048, one every 45 seconds · add a key for full size") { editing = true }
-            Divider()
-            ActionRow(Iconsax.Export, "Get a key", "Opens enter.pollinations.ai") {
-                runCatching {
-                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse("https://enter.pollinations.ai/")))
-                }
-            }
-        }
-    }
-    if (editing) {
-        var key by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { editing = false },
-            containerColor = OwlexColors.Surface,
-            title = { Text("Pollinations key", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary) },
-            text = {
-                Column {
-                    Text(
-                        "With your own key, pictures are drawn at full size with no logo. It stays on this phone and goes only to Pollinations.",
-                        style = OwlexType.Hint, color = OwlexColors.TextSecondary
-                    )
-                    Spacer(Modifier.height(OwlexSpace.sm))
-                    val shape = androidx.compose.foundation.shape.RoundedCornerShape(12.dp)
-                    Box(
-                        Modifier.fillMaxWidth().clip(shape).background(OwlexColors.Fill)
-                            .border(OwlexSize.Hairline, OwlexColors.Border, shape)
-                            .padding(horizontal = OwlexSpace.md, vertical = 12.dp)
-                    ) {
-                        if (key.isEmpty()) Text("sk_…", style = OwlexType.Body, color = OwlexColors.TextPlaceholder)
-                        BasicTextField(
-                            value = key,
-                            onValueChange = { key = it.trim() },
-                            singleLine = true,
-                            visualTransformation = PasswordVisualTransformation(),
-                            textStyle = OwlexType.Body.copy(color = OwlexColors.TextPrimary),
-                            cursorBrush = SolidColor(OwlexColors.TextPrimary),
-                            modifier = Modifier.fillMaxWidth()
-                        )
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(enabled = key.isNotBlank(), onClick = {
-                    com.owlex.ai.Settings.setImagesKey(context, key)
-                    hasKey = true
-                    editing = false
-                    Toast.makeText(context, "Pictures at full size", Toast.LENGTH_SHORT).show()
-                }) { Text("Save", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary) }
-            },
-            dismissButton = {
-                TextButton(onClick = { editing = false }) { Text("Cancel", style = OwlexType.Body, color = OwlexColors.TextSecondary) }
             }
         )
     }

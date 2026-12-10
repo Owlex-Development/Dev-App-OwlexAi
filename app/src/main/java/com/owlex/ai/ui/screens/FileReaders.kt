@@ -201,7 +201,7 @@ fun readTextOf(file: File): Pair<String, Boolean> {
     return String(bytes, Charsets.UTF_8) to true
 }
 
-private val MonoStyle = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 18.sp)
+private val ReaderMono = TextStyle(fontFamily = FontFamily.Monospace, fontSize = 12.5.sp, lineHeight = 18.sp)
 
 // ---------------------------------------------------------------------------------------
 // Text and code
@@ -235,7 +235,7 @@ private fun TextReader(file: File, language: String, pretty: Boolean = false) {
     result.third?.let { return ReaderNote(it) }
     val lines = result.first
     val digits = lines.size.toString().length
-    val numberWidth = with(LocalDensity.current) { (MonoStyle.fontSize.toPx() * 0.62f * digits).toDp() } + 6.dp
+    val numberWidth = with(LocalDensity.current) { (ReaderMono.fontSize.toPx() * 0.62f * digits).toDp() } + 6.dp
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         SelectionContainer {
             LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(top = OwlexSpace.xs, bottom = OwlexSpace.xxl)) {
@@ -251,9 +251,9 @@ private fun TextReader(file: File, language: String, pretty: Boolean = false) {
                         Text(
                             (i + 1).toString(),
                             Modifier.width(numberWidth + OwlexSpace.sm).padding(start = OwlexSpace.sm, end = 6.dp),
-                            style = MonoStyle, color = OwlexColors.TextPlaceholder, textAlign = TextAlign.End
+                            style = ReaderMono, color = OwlexColors.TextPlaceholder, textAlign = TextAlign.End
                         )
-                        Text(lines[i], Modifier.weight(1f), style = MonoStyle, color = colors.text)
+                        Text(lines[i], Modifier.weight(1f), style = ReaderMono, color = colors.text)
                     }
                 }
             }
@@ -277,7 +277,7 @@ fun TextEditor(text: String, onChange: (String) -> Unit) {
         BasicTextField(
             value = text,
             onValueChange = onChange,
-            textStyle = MonoStyle.copy(color = colors.text),
+            textStyle = ReaderMono.copy(color = colors.text),
             cursorBrush = SolidColor(OwlexColors.TextPrimary),
             modifier = Modifier
                 .fillMaxSize()
@@ -421,7 +421,7 @@ private fun Table(header: List<String>, rows: List<List<String>>, note: String? 
                 Text(
                     cells.getOrNull(c) ?: "",
                     Modifier.width(w).padding(horizontal = 10.dp),
-                    style = MonoStyle.copy(fontWeight = if (head) FontWeight.Bold else FontWeight.Normal),
+                    style = ReaderMono.copy(fontWeight = if (head) FontWeight.Bold else FontWeight.Normal),
                     color = if (head) OwlexColors.TextPrimary else OwlexColors.TextSecondary,
                     maxLines = 1, overflow = TextOverflow.Ellipsis
                 )
@@ -890,7 +890,7 @@ private fun BytesReader(file: File, explain: Boolean, onOpenElsewhere: () -> Uni
     }
     val rows = ((size + 15) / 16).coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
     val colors = if (LocalOwlexPalette.current.isDark) CodeColors.Dark else CodeColors.Light
-    val style = MonoStyle.copy(fontSize = 11.sp, lineHeight = 16.sp)
+    val style = ReaderMono.copy(fontSize = 11.sp, lineHeight = 16.sp)
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = OwlexSpace.xxl)) {
             if (explain) item {
