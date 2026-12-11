@@ -7,6 +7,7 @@ import android.widget.Toast
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -176,7 +177,9 @@ fun AddContextSheet(
     onCamera: () -> Unit,
     onPhotos: () -> Unit,
     onFiles: () -> Unit,
-    more: List<MenuEntry>
+    more: List<MenuEntry>,
+    /** Where this chat's permissions are kept ("chats" or "project-<id>"), to change them here. */
+    permissionsScope: String? = null
 ) {
     val state = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     ModalBottomSheet(
@@ -195,7 +198,10 @@ fun AddContextSheet(
             )
         }
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md).padding(bottom = OwlexSpace.xl)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = OwlexSpace.md).padding(bottom = OwlexSpace.xl)
+        ) {
             Box(Modifier.fillMaxWidth().padding(vertical = OwlexSpace.xs), contentAlignment = Alignment.Center) {
                 RoundIconButton(
                     Iconsax.Add, "Close", onDismiss,
@@ -230,6 +236,7 @@ fun AddContextSheet(
                     }
                 }
             }
+            permissionsScope?.let { PermissionsGroup(it) }
         }
     }
 }

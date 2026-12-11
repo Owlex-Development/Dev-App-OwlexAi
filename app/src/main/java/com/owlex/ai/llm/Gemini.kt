@@ -110,7 +110,7 @@ object Gemini {
         Settings.setGeminiHidden(app, Settings.geminiHidden(app) + modelId)
         _models.value = _models.value.filter { it.id != modelId }
         Settings.setGeminiModels(app, JSONArray(_models.value.map { JSONObject().put("id", it.id).put("name", it.name).put("input", it.inputLimit) }).toString())
-        AppLog.w(TAG, "$modelId has no free use; hidden")
+        AppLog.w(TAG, "$modelId hidden (not free, or no longer offered)")
     }
 
     /** How many models were hidden as not free. */
@@ -163,6 +163,9 @@ object Gemini {
     /** Google's servers are overloaded or failed for a moment: worth trying again. */
     open class Busy(message: String) : Exception(message)
 
+    /** Google no longer serves this model to this key: it was hidden from the list. */
+    class Gone(message: String) : Exception(message)
+
     /** Google's safety filter stopped the reply at its start ([reason]: PROHIBITED_CONTENT, SAFETY…). */
     class Blocked(val reason: String) : Exception("Google stopped this reply ($reason)")
 
@@ -194,6 +197,10 @@ object Gemini {
             else -> "Google answered $code${message?.let { ": $it" } ?: ""}"
         }
         AppLog.w(TAG, "HTTP $code: ${message ?: body.take(200)}")
+        if (code == 404 && modelId != null && message?.contains("no longer available", true) == true) {
+            hide(modelId)
+            return Gone("Google no longer offers this model, so it was removed from the list. Pick another model.")
+        }
         if (code == 500 || code == 502 || code == 503 || code == 504) return Busy("Google's servers are busy right now ($code). Try again in a moment.")
         return IllegalStateException(text)
     }

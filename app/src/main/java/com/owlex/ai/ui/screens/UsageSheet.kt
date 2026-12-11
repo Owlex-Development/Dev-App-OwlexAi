@@ -291,7 +291,7 @@ fun UsageSheet(chat: ChatController?, model: Gemini.Model?, onDismiss: () -> Uni
                         connectors.forEach { c ->
                             val u = connectorUse[c.id]
                             Row(Modifier.fillMaxWidth().padding(vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                                BrandTile(c.brand, 28.dp)
+                                BrandTile(c.brand, 28.dp, c.name)
                                 Spacer(Modifier.width(OwlexSpace.sm))
                                 Text(c.name, Modifier.weight(1f), style = OwlexType.Label, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                 Text(

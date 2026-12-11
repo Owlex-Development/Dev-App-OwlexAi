@@ -11,6 +11,7 @@ import com.owlex.ai.mcp.Mcp
 import com.owlex.ai.mcp.McpResult
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -46,7 +47,9 @@ data class ChatMessage(
     /** Said, not typed: shown with a mic, its recording (if any) plays when tapped. */
     val voice: Boolean = false,
     /** For a connector's tool Owly used: its full name, "github.search_repositories"; [command] holds the arguments. */
-    val mcpTool: String? = null
+    val mcpTool: String? = null,
+    /** For a step that needs the user's OK: "ask" while waiting, then "allowed" or "denied". Not saved while asking. */
+    val permission: String? = null
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -70,6 +73,46 @@ class ChatController(
     var busy by mutableStateOf(false)
         private set
     private var job: Job? = null
+
+    /** The user's answer to a step that asked for permission. */
+    enum class Answer { Once, Always, Deny }
+    private val waiting = mutableMapOf<Long, CompletableDeferred<Answer>>()
+
+    /** Where this conversation's permissions are kept: chats, or its project. */
+    val permissionsScope: String get() = connectorsScope ?: Mcp.CHATS
+
+    /** The user answered the step [id] that asked for permission. */
+    fun answer(id: Long, answer: Answer) {
+        waiting.remove(id)?.complete(answer)
+    }
+
+    /**
+     * May Owly do the step [id] ([kind]; [tool] for a connector's)? Follows the choice for
+     * this chat or project, or asks the user on the step itself and waits for the answer.
+     */
+    private suspend fun permitted(id: Long, kind: Permissions.Kind, tool: String? = null): Boolean {
+        val where = permissionsScope
+        when (Permissions.mode(where, kind)) {
+            Permissions.Mode.Allow -> return true
+            Permissions.Mode.Deny -> {
+                AppLog.i(TAG, "$name: ${kind.label} is always denied here")
+                update(id) { it.copy(permission = "denied") }
+                return false
+            }
+            Permissions.Mode.Ask -> if (tool != null && Permissions.allowedForGood(where, tool)) return true
+        }
+        val reply = CompletableDeferred<Answer>()
+        waiting[id] = reply
+        update(id) { it.copy(permission = "ask") }
+        AppLog.i(TAG, "$name: asking the user to ${kind.doing}${tool?.let { " ($it)" } ?: ""}")
+        val answer = try { reply.await() } finally { waiting.remove(id) }
+        AppLog.i(TAG, "$name: the user answered $answer")
+        if (answer == Answer.Always) {
+            if (tool != null) Permissions.allowForGood(where, tool) else Permissions.setMode(where, kind, Permissions.Mode.Allow)
+        }
+        update(id) { it.copy(permission = if (answer == Answer.Deny) "denied" else "allowed") }
+        return answer != Answer.Deny
+    }
 
     init {
         store?.let { file -> runCatching { messages += ChatStore.read(file) }.onFailure { AppLog.e(TAG, "$name: could not read the chat", it) } }
@@ -293,20 +336,22 @@ class ChatController(
                             try {
                                 Gemini.generate(model.id, history(model.id, toolsPrompt), (Gemini.temperature() + 0.3f).coerceAtMost(1.2f), stopWhen, onText, onWait)
                             } catch (again: Gemini.Blocked) {
-                                val other = fallbackFor(model) ?: throw again
-                                AppLog.w(TAG, "$name: blocked again; asking ${other.id}")
-                                used = other
+                                AppLog.w(TAG, "$name: blocked again; asking another model")
                                 onText("")
-                                Gemini.generate(other.id, history(other.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                                withOther(model, again) { other ->
+                                    used = other
+                                    Gemini.generate(other.id, history(other.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                                }
                             }
                         }
                     } catch (e: Gemini.Busy) {
                         // Still busy after the retries: this reply goes to another free model.
-                        val other = fallbackFor(model) ?: throw e
-                        AppLog.w(TAG, "$name: ${model.id} busy, using ${other.id}")
-                        used = other
-                        onWait("${model.name} is busy, asking ${other.name}…")
-                        Gemini.generate(other.id, history(other.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                        withOther(model, e) { other ->
+                            AppLog.w(TAG, "$name: ${model.id} busy, using ${other.id}")
+                            used = other
+                            onWait("${model.name} is busy, asking ${other.name}…")
+                            Gemini.generate(other.id, history(other.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                        }
                     }
                     val written = latest.get()
                     val run = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
@@ -330,6 +375,17 @@ class ChatController(
                         toolId, fromUser = false, tool = true, streaming = true,
                         text = "", command = script, distro = linux!!.distro.name, cwd = LinuxEnv.modelCwd(linux.key)
                     )
+                    val kind = if (EDIT.containsMatchIn(script)) Permissions.Kind.Edits else Permissions.Kind.Commands
+                    if (!permitted(toolId, kind)) {
+                        val what = if (kind == Permissions.Kind.Edits) "change this file" else "run this command"
+                        update(toolId) {
+                            it.copy(
+                                text = "The user did not allow you to $what. Do not try it another way; say what you wanted to do, or go on without it.",
+                                streaming = false, exitCode = -2, output = "Not allowed"
+                            )
+                        }
+                        continue
+                    }
                     val result = runCatching {
                         LinuxEnv.run(linux, script, idleSeconds = idleFor(script)) { partial ->
                             // Live output in the command's box while it runs.
@@ -376,7 +432,11 @@ class ChatController(
                 messages += ChatMessage(System.nanoTime(), fromUser = false, note = true, text = "Something went wrong: ${e.message}")
             } finally {
                 withContext(Dispatchers.Main.immediate + NonCancellable) {
-                    messages.indices.forEach { i -> if (messages[i].streaming) messages[i] = messages[i].copy(streaming = false) }
+                    messages.indices.forEach { i ->
+                        if (messages[i].streaming) messages[i] = messages[i].copy(streaming = false, permission = messages[i].permission?.let { p -> if (p == "ask") "denied" else p })
+                    }
+                    waiting.values.forEach { it.cancel() }
+                    waiting.clear()
                     messages.removeAll { !it.fromUser && !it.tool && it.text.isEmpty() }
                     busy = false
                     save()
@@ -411,6 +471,15 @@ class ChatController(
             id, fromUser = false, tool = true, streaming = true, text = "",
             mcpTool = offered?.fullName ?: name.ifEmpty { "?" }, command = arguments.toString(2)
         )
+        if (offered != null && parsed != null && !permitted(id, Permissions.Kind.Connectors, offered.fullName)) {
+            update(id) {
+                it.copy(
+                    text = "The user did not allow the tool ${offered.fullName}. Do not try it again; answer without it or ask them.",
+                    streaming = false, exitCode = -2, output = "Not allowed"
+                )
+            }
+            return
+        }
         val result = when {
             parsed == null -> McpResult("Could not read the block as JSON. Write {\"tool\": \"…\", \"arguments\": {…}}.", true)
             offered == null -> McpResult("There is no tool named \"$name\". Use one of: ${tools.joinToString { it.fullName }.take(1500)}", true)
@@ -426,10 +495,33 @@ class ChatController(
     }
 
     /** Another free model to ask when [model] stays busy: Flash for Flash-Lite and the other way round. */
-    private fun fallbackFor(model: Gemini.Model): Gemini.Model? {
-        val others = Gemini.models.value.filter { it.id != model.id && !it.id.startsWith("gemma") }
+    private fun fallbacksFor(model: Gemini.Model): List<Gemini.Model> {
+        val others = Gemini.models.value.filter { it.id != model.id && !it.id.startsWith("gemma") && "flash" in it.id }
         val lite = "flash-lite" in model.id
-        return others.firstOrNull { "flash" in it.id && ("flash-lite" in it.id) != lite } ?: others.firstOrNull()
+        // The other kind of Flash first, the newest first.
+        return others.sortedWith(compareBy<Gemini.Model> { ("flash-lite" in it.id) == lite }.thenByDescending { it.id })
+    }
+
+    /**
+     * Gives the answer to other models in turn until one takes it: one Google no longer
+     * serves (it is then hidden) or that is busy too is skipped. Throws [first] when none can.
+     */
+    private suspend fun <T> withOther(model: Gemini.Model, first: Exception, ask: suspend (Gemini.Model) -> T): T {
+        var last: Exception = first
+        for (other in fallbacksFor(model).take(3)) {
+            try {
+                return ask(other)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Gemini.Gone) {
+                last = first
+            } catch (e: Gemini.Busy) {
+                last = e
+            } catch (e: Gemini.Blocked) {
+                last = e
+            }
+        }
+        throw last
     }
 
     fun stop() {
@@ -465,6 +557,8 @@ class ChatController(
         /** About 15K tokens of chat sent with each request. */
         const val HISTORY_CHARS = 48_000
         /** A command for Linux: a fenced block marked run. */
+        /** A command that writes a file: here-documents, echo or printf into a file, sed -i. */
+        private val EDIT = Regex("""^\s*(?:(?:cat|tee)\s*>>?\s*[^\s<>|;&]+\s*<<|(?:echo|printf)\s[\s\S]*>>?\s*[^\s<>|;&]+\s*$|sed\s+-i)""")
         val RUN_BLOCK = Regex("```run[ \\t]*\\n([\\s\\S]*?)\\n?```")
         /** A connector tool to use: a fenced block marked mcp with JSON. */
         val MCP_BLOCK = Regex("```mcp[ \\t]*\\n([\\s\\S]*?)\\n?```")

@@ -287,7 +287,7 @@ fun ChatScreen(
             when {
                 blocker != null -> blocker()
                 chat == null || chat.messages.isEmpty() -> EmptyChat(emptyTitle, hasKey = model != null, onOpenSettings)
-                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { from -> chat.regenerateFrom(from, model) }, onOpenCode = onOpenCode)
+                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { from -> chat.regenerateFrom(from, model) }, onOpenCode = onOpenCode, onAnswer = chat::answer)
             }
         }
         if (blocker == null && voiceMode != VoiceMode.Off) {
@@ -364,6 +364,7 @@ fun ChatScreen(
                 adding = false
                 runCatching { files.launch(arrayOf("*/*")) }
             },
+            permissionsScope = connectorsScope,
             more = plusMenu + listOfNotNull(
                 connectorsScope?.let { MenuEntry(Iconsax.Plugin, "Connectors") { adding = false; connectorsOpen = true } }
             )

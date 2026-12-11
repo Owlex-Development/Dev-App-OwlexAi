@@ -4,6 +4,12 @@ import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
 import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.sp
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -70,20 +76,37 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 
-/** A service's logo on a white tile, in its own colour. */
+/** A service's logo on a white tile, in its own colour; its first letter when there is no logo. */
 @Composable
-internal fun BrandTile(brand: String?, size: Dp = 40.dp) {
-    val b = Brands.byName(brand) ?: Brands.Mcp
+internal fun BrandTile(brand: String?, size: Dp = 40.dp, name: String? = null) {
+    val b = Brands.byName(brand)
     val shape = RoundedCornerShape(size * 0.26f)
+    if (b == null && !name.isNullOrBlank()) {
+        val hue = LETTER_COLORS[Math.floorMod(name.lowercase().hashCode(), LETTER_COLORS.size)]
+        Box(Modifier.size(size).clip(shape).background(hue), contentAlignment = Alignment.Center) {
+            Text(
+                name.first { it.isLetterOrDigit() }.uppercase(),
+                style = OwlexType.CardTitle.copy(fontSize = (size.value * 0.42f).sp, fontWeight = FontWeight.SemiBold),
+                color = Color.White
+            )
+        }
+        return
+    }
+    val logo = b ?: Brands.Mcp
     Box(
         Modifier.size(size).clip(shape).background(Color.White).border(OwlexSize.Hairline, OwlexColors.Border, shape),
         contentAlignment = Alignment.Center
     ) {
         // Very light colours (Hugging Face's yellow) read better a little darker on white.
-        val tint = if (b.color.luminance() > 0.6f) Color(0xFFE0A800) else b.color
-        Icon(b.icon, b.name, Modifier.size(size * 0.56f), tint = tint)
+        val tint = if (logo.color.luminance() > 0.6f) Color(0xFFE0A800) else logo.color
+        Icon(logo.icon, logo.name, Modifier.size(size * 0.56f), tint = tint)
     }
 }
+
+private val LETTER_COLORS = listOf(
+    Color(0xFF1F6FEB), Color(0xFF8250DF), Color(0xFFCF222E), Color(0xFF1A7F37), Color(0xFFBF5700),
+    Color(0xFF0E7490), Color(0xFF6D28D9), Color(0xFFB4235A), Color(0xFF374151)
+)
 
 /** "12 tools", "Connecting…", "Failed: …", "Off" for [server]. */
 @Composable
@@ -107,9 +130,12 @@ private fun statusLine(server: McpServer): Pair<String, Boolean> {
     }
 }
 
+private enum class Kind(val label: String) { All("All"), Remote("Online"), Local("Runs in Linux"), Free("No key needed") }
+private enum class Order(val label: String) { Default("Default"), Popular("Popular"), Trending("Trending"), New("New"), Name("Alphabetical") }
+
 /**
  * Connectors: the user's MCP servers (with their tools, where each is on, and today's use),
- * and the ones that can be added with one tap or by address.
+ * and about a hundred more to add, with a search box, a filter and a bar of fields.
  */
 @Composable
 fun ConnectorsScreen(onBack: () -> Unit) {
@@ -117,24 +143,95 @@ fun ConnectorsScreen(onBack: () -> Unit) {
     var adding by remember { mutableStateOf<McpCatalog.Entry?>(null) }
     var custom by remember { mutableStateOf(false) }
     var opened by remember { mutableStateOf<String?>(null) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var category by rememberSaveable { mutableStateOf<String?>(null) }
+    var kind by rememberSaveable { mutableStateOf(Kind.All) }
+    var order by rememberSaveable { mutableStateOf(Order.Default) }
+    var filtering by remember { mutableStateOf(false) }
+
+    fun matches(name: String, description: String, entry: McpCatalog.Entry?): Boolean {
+        val q = query.trim()
+        if (q.isNotEmpty() && !name.contains(q, true) && !description.contains(q, true) && entry?.category?.label?.contains(q, true) != true) return false
+        if (category != null && entry?.category?.name != category) return false
+        return when (kind) {
+            Kind.All -> true
+            Kind.Remote -> entry?.local == false
+            Kind.Local -> entry?.local == true
+            Kind.Free -> entry?.free == true
+        }
+    }
+    val mine = servers.filter { s -> matches(s.name, s.catalog?.description.orEmpty(), s.catalog) || (category == null && kind == Kind.All && query.isBlank()) }
+    val catalog = McpCatalog.entries.withIndex()
+        .filter { (_, e) -> servers.none { it.id == e.id } && matches(e.name, e.description, e) }
+        .let { list ->
+            when (order) {
+                Order.Default -> list.sortedBy { it.index }
+                Order.Popular -> list.sortedByDescending { it.value.pop }
+                Order.Trending -> list.sortedWith(compareByDescending<IndexedValue<McpCatalog.Entry>> { it.value.trending }.thenByDescending { it.value.pop })
+                Order.New -> list.sortedWith(compareByDescending<IndexedValue<McpCatalog.Entry>> { it.value.new }.thenByDescending { it.index })
+                Order.Name -> list.sortedBy { it.value.name.lowercase() }
+            }
+        }.map { it.value }
+
     Column(
         Modifier.fillMaxSize().background(OwlexColors.Background).statusBarsPadding().navigationBarsPadding()
     ) {
         ScreenTopBar("Connectors", onBack)
+        // Search and filter.
+        Row(Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.lg, vertical = OwlexSpace.xs), verticalAlignment = Alignment.CenterVertically) {
+            val shape = RoundedCornerShape(14.dp)
+            Row(
+                Modifier.weight(1f).height(44.dp).clip(shape).background(OwlexColors.Fill).padding(horizontal = OwlexSpace.md),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Iconsax.Search, null, Modifier.size(18.dp), tint = OwlexColors.TextTertiary)
+                Spacer(Modifier.width(OwlexSpace.sm))
+                Box(Modifier.weight(1f)) {
+                    if (query.isEmpty()) Text("Search connectors", style = OwlexType.Body, color = OwlexColors.TextPlaceholder, maxLines = 1)
+                    BasicTextField(
+                        value = query, onValueChange = { query = it }, singleLine = true,
+                        textStyle = OwlexType.Body.copy(color = OwlexColors.TextPrimary),
+                        cursorBrush = SolidColor(OwlexColors.TextPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+                if (query.isNotEmpty()) Icon(Iconsax.CloseCircle, "Clear", Modifier.size(18.dp).clip(RoundedCornerShape(50)).clickable { query = "" }, tint = OwlexColors.TextTertiary)
+            }
+            Spacer(Modifier.width(OwlexSpace.sm))
+            Box {
+                val active = kind != Kind.All || order != Order.Default
+                Box(
+                    Modifier.size(44.dp).clip(shape).background(if (active) OwlexColors.Primary else OwlexColors.Fill).clickable { filtering = true },
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Iconsax.Sort, "Filter", Modifier.size(20.dp), tint = if (active) OwlexColors.OnPrimary else OwlexColors.Icon)
+                }
+                DropdownMenu(filtering, onDismissRequest = { filtering = false }, containerColor = OwlexColors.Surface, shape = RoundedCornerShape(16.dp)) {
+                    MenuHeader("Type")
+                    Kind.entries.forEach { k -> MenuCheck(k.label, kind == k) { kind = k } }
+                    Box(Modifier.padding(vertical = 4.dp).fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
+                    MenuHeader("Sort by")
+                    Order.entries.forEach { o -> MenuCheck(o.label, order == o) { order = o } }
+                }
+            }
+        }
+        // The bar of fields.
+        val used = McpCatalog.Category.entries.filter { c -> McpCatalog.entries.any { it.category == c } }
+        Row(
+            Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = OwlexSpace.lg, vertical = OwlexSpace.xs),
+            horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
+        ) {
+            CategoryChip("All", category == null) { category = null }
+            used.forEach { c -> CategoryChip(c.label, category == c.name) { category = if (category == c.name) null else c.name } }
+        }
         Column(
             Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = OwlexSpace.lg).padding(bottom = OwlexSpace.xxl)
         ) {
-            Text(
-                "Connectors (MCP) give Owly tools of other services: GitHub, Notion, search and more. " +
-                    "Turn each on for chats or for chosen projects.",
-                Modifier.padding(vertical = OwlexSpace.sm),
-                style = OwlexType.Hint, color = OwlexColors.TextTertiary
-            )
-            if (servers.isNotEmpty()) {
-                Spacer(Modifier.height(OwlexSpace.sm))
-                SectionLabel("Yours")
+            if (mine.isNotEmpty()) {
+                Spacer(Modifier.height(OwlexSpace.md))
+                SectionLabel("Yours · ${mine.size}")
                 GroupCard {
-                    servers.forEachIndexed { i, s ->
+                    mine.forEachIndexed { i, s ->
                         if (i > 0) RowDivider(OwlexSpace.md + 40.dp + OwlexSpace.sm)
                         val (line, bad) = statusLine(s)
                         ConnectorRow(s.brand, s.name, line, bad, onClick = { opened = s.id }) {
@@ -144,18 +241,25 @@ fun ConnectorsScreen(onBack: () -> Unit) {
                     }
                 }
             }
-            Spacer(Modifier.height(OwlexSpace.xl))
-            SectionLabel("Add")
-            GroupCard {
-                val available = McpCatalog.entries.filter { e -> servers.none { it.id == e.id } }
-                available.forEachIndexed { i, e ->
+            Spacer(Modifier.height(OwlexSpace.lg))
+            SectionLabel(
+                (category?.let { c -> McpCatalog.Category.valueOf(c).label } ?: if (order == Order.Default) "Browse" else order.label) + " · ${catalog.size}"
+            )
+            if (catalog.isEmpty()) {
+                Text(
+                    "No connector matches. Try other words, or add your own below.",
+                    Modifier.padding(vertical = OwlexSpace.md), style = OwlexType.Body, color = OwlexColors.TextSecondary
+                )
+            } else GroupCard {
+                catalog.forEachIndexed { i, e ->
                     if (i > 0) RowDivider(OwlexSpace.md + 40.dp + OwlexSpace.sm)
-                    val sub = e.description + if (e.local) " · runs in your Linux" else ""
-                    ConnectorRow(e.brand, e.name, sub, false, onClick = { adding = e }) {
-                        Icon(Iconsax.Add, "Add", Modifier.size(20.dp), tint = OwlexColors.Icon)
+                    ConnectorRow(e.brand, e.name, e.description, false, onClick = { adding = e }, entry = e) {
+                        Icon(Iconsax.ArrowRight, null, Modifier.size(18.dp), tint = OwlexColors.IconMuted)
                     }
                 }
-                if (available.isNotEmpty()) RowDivider(OwlexSpace.md + 40.dp + OwlexSpace.sm)
+            }
+            Spacer(Modifier.height(OwlexSpace.lg))
+            GroupCard {
                 ConnectorRow("Mcp", "Custom connector", "Any MCP server: an address, or a command to run in Linux", false, onClick = { custom = true }) {
                     Icon(Iconsax.Add, "Add", Modifier.size(20.dp), tint = OwlexColors.Icon)
                 }
@@ -168,15 +272,72 @@ fun ConnectorsScreen(onBack: () -> Unit) {
 }
 
 @Composable
-private fun ConnectorRow(brand: String, title: String, subtitle: String, bad: Boolean, onClick: () -> Unit, trailing: @Composable () -> Unit) {
+private fun MenuHeader(text: String) {
+    Text(text, Modifier.padding(horizontal = OwlexSpace.md, vertical = 6.dp), style = OwlexType.Hint, color = OwlexColors.TextHint)
+}
+
+@Composable
+private fun MenuCheck(text: String, on: Boolean, onClick: () -> Unit) {
+    DropdownMenuItem(
+        text = { Text(text, style = OwlexType.Body, color = OwlexColors.TextPrimary) },
+        onClick = onClick,
+        trailingIcon = { if (on) Icon(Iconsax.TickCircleBold, null, Modifier.size(18.dp), tint = OwlexColors.TextPrimary) }
+    )
+}
+
+@Composable
+private fun CategoryChip(text: String, selected: Boolean, onClick: () -> Unit) {
+    Box(
+        Modifier.height(34.dp).clip(RoundedCornerShape(50))
+            .background(if (selected) OwlexColors.Primary else OwlexColors.Fill)
+            .clickable(onClick = onClick).padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(text, style = OwlexType.Label, color = if (selected) OwlexColors.OnPrimary else OwlexColors.TextPrimary, maxLines = 1)
+    }
+}
+
+/** A small label next to a connector's name: Popular, Trending, New, Linux. */
+@Composable
+private fun Badge(text: String, color: Color) {
+    Text(
+        text,
+        Modifier.clip(RoundedCornerShape(6.dp)).background(color.copy(alpha = 0.12f)).padding(horizontal = 6.dp, vertical = 1.dp),
+        style = OwlexType.Hint.copy(fontSize = 11.sp, fontWeight = FontWeight.Medium), color = color, maxLines = 1
+    )
+}
+
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun ConnectorRow(
+    brand: String, title: String, subtitle: String, bad: Boolean, onClick: () -> Unit,
+    entry: McpCatalog.Entry? = null, trailing: @Composable () -> Unit
+) {
     Row(
         Modifier.fillMaxWidth().clickable(onClick = onClick).padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.sm),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        BrandTile(brand)
+        BrandTile(brand, name = title)
         Spacer(Modifier.width(OwlexSpace.sm))
         Column(Modifier.weight(1f)) {
-            Text(title, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+            androidx.compose.foundation.layout.FlowRow(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalArrangement = Arrangement.Center
+            ) {
+                Text(title, Modifier.align(Alignment.CenterVertically), style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+                entry?.tags?.forEach { t ->
+                    Box(Modifier.align(Alignment.CenterVertically)) {
+                        Badge(
+                            t.label, when (t) {
+                                McpCatalog.Tag.Popular -> Color(0xFF1F6FEB)
+                                McpCatalog.Tag.Trending -> Color(0xFFBF5700)
+                                McpCatalog.Tag.New -> Color(0xFF1A7F37)
+                            }
+                        )
+                    }
+                }
+                if (entry?.local == true) Box(Modifier.align(Alignment.CenterVertically)) { Badge("Linux", OwlexColors.TextTertiary) }
+            }
             Text(subtitle, style = OwlexType.Hint, color = if (bad) OwlexColors.Error else OwlexColors.TextTertiary, maxLines = 2, overflow = TextOverflow.Ellipsis)
         }
         Spacer(Modifier.width(OwlexSpace.xs))
@@ -212,10 +373,10 @@ private fun AddConnectorDialog(entry: McpCatalog.Entry, onDismiss: () -> Unit, o
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = OwlexColors.Surface,
-        icon = { BrandTile(entry.brand, 48.dp) },
+        icon = { BrandTile(entry.brand, 48.dp, entry.name) },
         title = { Text("Add ${entry.name}", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary) },
         text = {
-            Column {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
                 Text(
                     entry.description + if (entry.local) ". It runs inside your Linux; the first start installs it, which takes a few minutes." else ".",
                     style = OwlexType.Hint, color = OwlexColors.TextSecondary
@@ -224,7 +385,12 @@ private fun AddConnectorDialog(entry: McpCatalog.Entry, onDismiss: () -> Unit, o
                     Spacer(Modifier.height(OwlexSpace.md))
                     Text(f.label, style = OwlexType.Label, color = OwlexColors.TextSecondary)
                     Spacer(Modifier.height(4.dp))
-                    Field(values.value[f.key].orEmpty(), { v -> values.value = values.value + (f.key to v.trim()) }, f.hint, secret = true)
+                    Field(
+                        values.value[f.key].orEmpty(), { v -> values.value = values.value + (f.key to v.trim()) }, f.hint,
+                        // Keys, passwords and addresses with a password in them are hidden; hosts and names are not.
+                        secret = Regex("key|token|secret|password|connection", RegexOption.IGNORE_CASE).containsMatchIn(f.label) ||
+                            ("://" in f.hint && "@" in f.hint)
+                    )
                     f.getAt?.let { url ->
                         Text(
                             "Get it", Modifier.padding(top = 4.dp).clickable {
@@ -334,7 +500,7 @@ private fun ConnectorSheet(id: String, onDismiss: () -> Unit) {
     ) {
         Column(Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = OwlexSpace.lg).padding(bottom = OwlexSpace.xxl)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                BrandTile(server.brand, 52.dp)
+                BrandTile(server.brand, 52.dp, server.name)
                 Spacer(Modifier.width(OwlexSpace.md))
                 Column(Modifier.weight(1f)) {
                     Text(server.name, style = OwlexType.Title, color = OwlexColors.TextPrimary)
@@ -519,7 +685,7 @@ internal fun ChatConnectorsSheet(scope: String, onDismiss: () -> Unit, onManage:
                             .padding(horizontal = OwlexSpace.md, vertical = OwlexSpace.sm),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        BrandTile(s.brand)
+                        BrandTile(s.brand, name = s.name)
                         Spacer(Modifier.width(OwlexSpace.sm))
                         Column(Modifier.weight(1f)) {
                             Text(s.name, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)

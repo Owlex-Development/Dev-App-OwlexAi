@@ -152,7 +152,10 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
 
 /** The messages of a chat, newest at the bottom, following the reply as it is written. */
 @Composable
-internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenerate: (fromId: Long) -> Unit, onOpenCode: (() -> Unit)? = null) {
+internal fun Conversation(
+    messages: List<ChatMessage>, busy: Boolean, onRegenerate: (fromId: Long) -> Unit, onOpenCode: (() -> Unit)? = null,
+    onAnswer: (id: Long, answer: com.owlex.ai.llm.ChatController.Answer) -> Unit = { _, _ -> }
+) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
     val lastLength = (last?.text?.length ?: 0) + (last?.output?.length ?: 0)
@@ -200,6 +203,10 @@ internal fun Conversation(messages: List<ChatMessage>, busy: Boolean, onRegenera
                     onRegenerate = { onRegenerate(item.answerStart) }
                 )
             }
+        }
+        // A step waiting for the user's OK: asked about at the bottom, like a question.
+        messages.lastOrNull { it.permission == "ask" }?.let { asking ->
+            item(key = "ask-${asking.id}") { PermissionCard(asking, onAnswer) }
         }
     }
     // Back down to the newest message, once scrolled away from it.
@@ -414,6 +421,7 @@ private fun summary(tools: List<ChatMessage>): String {
 
 /** One step's line while it happens: "Running `python3 app.py`", "Writing app.py". */
 private fun liveLabel(step: ChatMessage): String = when {
+    step.permission == "ask" -> "Waiting for your permission"
     step.tool && step.mcpTool != null -> "Using ${connectorName(step.mcpTool)}"
     step.tool -> when (val a = actionOf(step.command.orEmpty())) {
         is Action.WriteFile -> "Writing ${a.path.substringAfterLast('/')}"
@@ -931,7 +939,7 @@ private fun ConnectorStep(step: ChatMessage) {
                         Row(Modifier.padding(OwlexSpace.md), verticalAlignment = Alignment.CenterVertically) {
                             CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = OwlexColors.TextTertiary)
                             Spacer(Modifier.width(6.dp))
-                            Text("Waiting for ${connectorName(full)}…", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
+                            Text(if (step.permission == "ask") "Waiting for your permission…" else "Waiting for ${connectorName(full)}…", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
                         }
                     } else {
                         Text(if (failed) "Error" else "Result", Modifier.padding(start = OwlexSpace.md, top = 8.dp), style = OwlexType.Hint, color = OwlexColors.TextHint)
@@ -951,5 +959,76 @@ private fun ConnectorStep(step: ChatMessage) {
                 }
             }
         }
+    }
+}
+
+
+/**
+ * Owly asks before it uses a connector's tool, changes a file or runs a command: what it
+ * wants to do, and Allow once, Always allow or Deny.
+ */
+@Composable
+private fun PermissionCard(step: ChatMessage, onAnswer: (Long, com.owlex.ai.llm.ChatController.Answer) -> Unit) {
+    val A = com.owlex.ai.llm.ChatController.Answer
+    val tool = step.mcpTool
+    val action = remember(step.command) { if (tool == null) actionOf(step.command.orEmpty()) else null }
+    val (title, always) = when {
+        tool != null -> "Allow Owly to use ${connectorName(tool)}?" to "Always allow this tool"
+        action is Action.WriteFile -> "Allow Owly to ${if (action.append) "add to" else "write"} ${action.path.substringAfterLast('/')}?" to "Always allow edits here"
+        else -> "Allow Owly to run this command?" to "Always allow commands here"
+    }
+    val detail = when {
+        tool != null -> step.command?.takeIf { it.isNotBlank() && it != "{}" }
+        action is Action.WriteFile -> action.path + "\n" + action.content.lineSequence().take(8).joinToString("\n")
+        else -> step.command
+    }?.let { if (it.length > 600) it.take(600) + "…" else it }
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(OwlexColors.Surface).border(OwlexSize.Hairline, OwlexColors.Border, shape).padding(OwlexSpace.md)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (tool != null) BrandTile(com.owlex.ai.mcp.Mcp.byId(tool.substringBefore('.'))?.brand, 32.dp, connectorName(tool))
+            else Box(Modifier.size(32.dp).clip(RoundedCornerShape(9.dp)).background(OwlexColors.Fill), contentAlignment = Alignment.Center) {
+                Icon(if (action is Action.WriteFile) Iconsax.Document else Iconsax.Terminal, null, Modifier.size(18.dp), tint = OwlexColors.Icon)
+            }
+            Spacer(Modifier.width(OwlexSpace.sm))
+            Column(Modifier.weight(1f)) {
+                Text(title, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+                if (tool != null) Text(tool.substringAfter('.'), style = MonoStyle.copy(fontSize = 12.sp), color = OwlexColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+        }
+        if (detail != null) {
+            val box = RoundedCornerShape(10.dp)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                Text(
+                    detail,
+                    Modifier.padding(top = OwlexSpace.sm).fillMaxWidth().heightIn(max = 180.dp).clip(box).background(OwlexColors.Fill)
+                        .verticalScroll(rememberScrollState()).padding(horizontal = OwlexSpace.sm, vertical = 6.dp),
+                    style = MonoStyle.copy(fontSize = 12.sp), color = OwlexColors.TextSecondary
+                )
+            }
+        }
+        Spacer(Modifier.height(OwlexSpace.sm))
+        PermissionButton("Allow once", primary = true) { onAnswer(step.id, A.Once) }
+        Spacer(Modifier.height(6.dp))
+        PermissionButton(always, primary = false) { onAnswer(step.id, A.Always) }
+        Spacer(Modifier.height(6.dp))
+        PermissionButton("Deny", primary = false, danger = true) { onAnswer(step.id, A.Deny) }
+    }
+}
+
+@Composable
+private fun PermissionButton(label: String, primary: Boolean, danger: Boolean = false, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(12.dp)
+    Box(
+        Modifier.fillMaxWidth().clip(shape)
+            .background(if (primary) OwlexColors.Primary else OwlexColors.Fill)
+            .clickable(onClick = onClick).padding(vertical = 11.dp),
+        contentAlignment = Alignment.Center
+    ) {
+        Text(
+            label, style = OwlexType.CardTitle,
+            color = when { primary -> OwlexColors.OnPrimary; danger -> OwlexColors.Error; else -> OwlexColors.TextPrimary }
+        )
     }
 }

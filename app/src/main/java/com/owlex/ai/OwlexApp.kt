@@ -17,5 +17,6 @@ class OwlexApp : Application() {
         Chats.init(this)
         com.owlex.ai.llm.Attachments.init(this)
         com.owlex.ai.mcp.Mcp.init(this)
+        com.owlex.ai.llm.Permissions.init(this)
     }
 }
