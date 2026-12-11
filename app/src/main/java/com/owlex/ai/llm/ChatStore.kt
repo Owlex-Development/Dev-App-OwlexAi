@@ -26,6 +26,7 @@ internal object ChatStore {
                 voice = o.optBoolean("voice"),
                 mcpTool = o.optString("mcp").ifEmpty { null },
                 questions = o.optString("questions").ifEmpty { null },
+                tasks = o.optString("tasks").ifEmpty { null },
                 attachments = o.optJSONArray("files")?.let { files ->
                     (0 until files.length()).map { files.getJSONObject(it) }.map { f ->
                         Attachment(f.getString("path"), f.getString("name"), f.getString("mime"), f.optLong("size"))
@@ -53,6 +54,7 @@ internal object ChatStore {
                 if (m.voice) put("voice", true)
                 m.mcpTool?.let { put("mcp", it) }
                 m.questions?.let { put("questions", it) }
+                m.tasks?.let { put("tasks", it) }
                 if (m.attachments.isNotEmpty()) put("files", JSONArray().apply {
                     m.attachments.forEach { a ->
                         put(JSONObject().put("path", a.path).put("name", a.name).put("mime", a.mime).put("size", a.size))

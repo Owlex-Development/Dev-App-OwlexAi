@@ -1,5 +1,9 @@
 package com.owlex.ai.ui.screens
 
+import androidx.compose.ui.draw.rotate
+import androidx.compose.foundation.layout.offset
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ExperimentalSharedTransitionApi
@@ -317,6 +321,11 @@ fun ChatScreen(
                 modifier = Modifier.padding(start = OwlexSpace.sm, end = OwlexSpace.sm, bottom = OwlexSpace.xs)
             )
         } else if (blocker == null) {
+            // Owly's task list, joined to the top of the input.
+            chat?.let { c ->
+                val tasks = c.currentTasks
+                if (tasks.isNotEmpty()) TaskBar(tasks, working = c.busy, modifier = Modifier.padding(horizontal = OwlexSpace.sm + 14.dp))
+            }
             Composer(
                 value = input,
                 onValueChange = { new ->
@@ -530,12 +539,11 @@ private fun Composer(
                 transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120)) using null },
                 label = "composer"
             ) { open ->
-                val modelBounds = with(shared) {
-                    Modifier.sharedBounds(
-                        rememberSharedContentState("model"), this@AnimatedContent,
-                        enter = fadeIn(tween(1)), exit = fadeOut(tween(1)),
-                        boundsTransform = { _, _ -> spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow) },
-                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                // Only the icon travels: its size never changes, so nothing is squeezed on the way.
+                val modelIcon = with(shared) {
+                    Modifier.sharedElement(
+                        rememberSharedContentState("model icon"), this@AnimatedContent,
+                        boundsTransform = { _, _ -> spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow) }
                     )
                 }
                 if (open) {
@@ -560,7 +568,7 @@ private fun Composer(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Plus()
                             Spacer(Modifier.width(OwlexSpace.xs))
-                            ModelPill(modelName, onPickModel, Modifier.weight(1f, fill = false).then(modelBounds))
+                            ModelPill(modelName, onPickModel, modelIcon)
                             Spacer(Modifier.weight(1f))
                             Mic()
                             Spacer(Modifier.width(OwlexSpace.xs))
@@ -572,7 +580,7 @@ private fun Composer(
                         Plus()
                         Spacer(Modifier.width(OwlexSpace.xs))
                         Box(
-                            modelBounds
+                            Modifier
                                 .size(OwlexSize.ComposerAction)
                                 .clip(OwlexRadius.PillShape)
                                 .background(OwlexColors.Fill)
@@ -580,7 +588,7 @@ private fun Composer(
                                 .semantics { contentDescription = "Models: $modelName" },
                             contentAlignment = Alignment.Center
                         ) {
-                            Icon(Iconsax.MagicStar, null, Modifier.size(20.dp), tint = OwlexColors.Icon)
+                            Icon(Iconsax.MagicStar, null, modelIcon.size(20.dp), tint = OwlexColors.Icon)
                         }
                         Box(
                             Modifier
@@ -605,41 +613,118 @@ private fun Composer(
  * icon with a little spring and fades in; a new model's name slides in over the old one.
  */
 @Composable
-private fun ModelPill(modelName: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+private fun ModelPill(modelName: String, onClick: () -> Unit, iconModifier: Modifier) {
     var shown by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
         kotlinx.coroutines.delay(140)
         shown = true
     }
     Row(
-        modifier
+        Modifier
             .height(OwlexSize.ComposerAction)
             .clip(OwlexRadius.PillShape)
             .background(OwlexColors.Fill)
             .clickable(onClick = onClick)
+            .animateContentSize(spring(dampingRatio = 0.75f, stiffness = Spring.StiffnessLow))
             .padding(start = 13.dp, end = if (shown) OwlexSpace.md else 13.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        Icon(Iconsax.MagicStar, null, Modifier.size(18.dp), tint = OwlexColors.Icon)
-        AnimatedVisibility(
-            shown,
-            enter = expandHorizontally(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow), expandFrom = Alignment.Start) +
-                fadeIn(tween(320, delayMillis = 80)) +
-                slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)) { -it / 3 },
-            exit = fadeOut(tween(80))
-        ) {
-            AnimatedContent(
-                modelName,
-                transitionSpec = {
-                    (slideInVertically(spring(dampingRatio = 0.8f)) { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut())
-                },
-                label = "model name"
-            ) { name ->
-                Text(
-                    name, Modifier.padding(start = 8.dp),
-                    style = OwlexType.Bar, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis
-                )
+        Icon(Iconsax.MagicStar, null, iconModifier.size(18.dp), tint = OwlexColors.Icon)
+        if (shown) {
+            // The name, letter by letter clear of any squeeze: it fades and rises in once the pill has room.
+            val alpha = remember { androidx.compose.animation.core.Animatable(0f) }
+            val lift = remember { androidx.compose.animation.core.Animatable(8f) }
+            LaunchedEffect(modelName) {
+                alpha.snapTo(0f); lift.snapTo(8f)
+                launch { alpha.animateTo(1f, tween(320, delayMillis = 60)) }
+                lift.animateTo(0f, spring(dampingRatio = 0.6f, stiffness = Spring.StiffnessLow))
             }
+            Text(
+                modelName,
+                Modifier.padding(start = 8.dp).graphicsLayer { this.alpha = alpha.value; translationY = lift.value * density },
+                style = OwlexType.Bar, color = OwlexColors.TextPrimary, maxLines = 1, softWrap = false
+            )
+        }
+    }
+}
+
+/**
+ * Owly's tasks: a short card on top of the input with the task in hand and how many are done;
+ * a tap opens the list (five rows, then it scrolls): green tick done, red cross failed, a
+ * turning ring for the one in progress.
+ */
+@Composable
+private fun TaskBar(tasks: List<Pair<String, String>>, working: Boolean, modifier: Modifier = Modifier) {
+    var open by rememberSaveable { mutableStateOf(false) }
+    val done = tasks.count { it.second == "done" }
+    val failed = tasks.count { it.second == "failed" }
+    val current = tasks.firstOrNull { it.second == "in_progress" } ?: tasks.firstOrNull { it.second == "pending" }
+    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "tasks chevron")
+    Column(
+        modifier
+            .fillMaxWidth()
+            .offset(y = 1.dp)
+            .clip(shape)
+            .background(OwlexColors.Surface)
+            .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+            .animateContentSize(spring(dampingRatio = 0.85f, stiffness = Spring.StiffnessMediumLow))
+    ) {
+        Row(
+            Modifier.fillMaxWidth().clickable { open = !open }.padding(horizontal = OwlexSpace.md, vertical = 9.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            TaskMark(current?.second ?: "done", working)
+            Spacer(Modifier.width(OwlexSpace.sm))
+            Text(
+                if (current == null) (if (failed > 0) "Finished, $failed failed" else "All tasks done") else current.first,
+                Modifier.weight(1f), style = OwlexType.Label, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis
+            )
+            Spacer(Modifier.width(OwlexSpace.xs))
+            Text("$done/${tasks.size}", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
+            Spacer(Modifier.width(4.dp))
+            Icon(Iconsax.ChevronDown, if (open) "Close tasks" else "Open tasks", Modifier.size(16.dp).rotate(180f - rotation), tint = OwlexColors.TextTertiary)
+        }
+        if (open) {
+            Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
+            val scroll = rememberScrollState()
+            Column(Modifier.fillMaxWidth().heightIn(max = TASK_ROW * 5 + 8.dp).verticalScroll(scroll).padding(vertical = 4.dp)) {
+                tasks.forEach { (title, status) ->
+                    Row(
+                        Modifier.fillMaxWidth().height(TASK_ROW).padding(horizontal = OwlexSpace.md),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        TaskMark(status, working)
+                        Spacer(Modifier.width(OwlexSpace.sm))
+                        Text(
+                            title, Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = OwlexType.Body.copy(textDecoration = if (status == "done") androidx.compose.ui.text.style.TextDecoration.LineThrough else null),
+                            color = when (status) {
+                                "done" -> OwlexColors.TextTertiary
+                                "failed" -> OwlexColors.Error
+                                "in_progress" -> OwlexColors.TextPrimary
+                                else -> OwlexColors.TextSecondary
+                            }
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+private val TASK_ROW = 38.dp
+
+/** A task's state: green tick, red cross, a turning ring (in progress), or an empty ring. */
+@Composable
+private fun TaskMark(status: String, working: Boolean) {
+    Box(Modifier.size(18.dp), contentAlignment = Alignment.Center) {
+        when (status) {
+            "done" -> Icon(Iconsax.TickCircleBold, "Done", Modifier.size(18.dp), tint = Color(0xFF2EA043))
+            "failed" -> Icon(Iconsax.CloseCircleBold, "Failed", Modifier.size(18.dp), tint = Color(0xFFD1242F))
+            "in_progress" -> if (working) CircularProgressIndicator(Modifier.size(15.dp), strokeWidth = 2.dp, color = OwlexColors.TextPrimary)
+                else Box(Modifier.size(14.dp).clip(CircleShape).border(2.dp, OwlexColors.TextPrimary, CircleShape))
+            else -> Box(Modifier.size(14.dp).clip(CircleShape).border(1.5.dp, OwlexColors.Border, CircleShape))
         }
     }
 }

@@ -111,7 +111,10 @@ fun DrawerContent(
                 item { DrawerRow(Iconsax.Global, "Browser", false) { onOpen(Place.Browser) } }
                 item { DrawerRow(Iconsax.FolderOpen, "Files", false) { onOpen(Place.Files) } }
                 item { DrawerRow(Iconsax.Code, "Code", false) { onOpen(Place.Code) } }
-                item { DrawerRow(Iconsax.Plugin, "Connectors", false) { onOpen(Place.Connectors) } }
+                item {
+                    val failing by com.owlex.ai.mcp.Mcp.anyFailed.collectAsState(false)
+                    DrawerRow(Iconsax.Plugin, "Connectors", false, warning = failing) { onOpen(Place.Connectors) }
+                }
                 item { DrawerRow(Iconsax.Setting, "Settings", false) { onOpen(Place.Settings) } }
                 when (updateState) {
                     is UpdateManager.State.Ready -> item {
@@ -170,7 +173,7 @@ fun DrawerContent(
 
 /** A pill row of the drawer: icon and bold label; grey when it is where the user is. */
 @Composable
-private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint: Color = OwlexColors.Icon, busy: Boolean = false, onClick: () -> Unit) {
+private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint: Color = OwlexColors.Icon, busy: Boolean = false, warning: Boolean = false, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -184,6 +187,10 @@ private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint:
         Icon(icon, null, Modifier.size(OwlexSize.DrawerIcon), tint = tint)
         Spacer(Modifier.width(OwlexSpace.sm))
         Text(label, style = OwlexType.Row, color = if (tint == OwlexColors.Icon) OwlexColors.TextPrimary else tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (warning) {
+            Spacer(Modifier.width(OwlexSpace.sm))
+            Icon(Iconsax.DangerBold, "A connector could not connect", Modifier.size(18.dp), tint = Color(0xFFE5A100))
+        }
         if (busy) {
             Spacer(Modifier.width(OwlexSpace.sm))
             BlinkingDot()

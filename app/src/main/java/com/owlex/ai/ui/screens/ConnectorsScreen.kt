@@ -239,7 +239,10 @@ fun ConnectorsScreen(onBack: () -> Unit) {
                         val (line, bad) = statusLine(s)
                         ConnectorRow(s.brand, s.name, line, bad, onClick = { opened = s.id }) {
                             if (Mcp.statusOf(s) is Mcp.Status.Connecting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = OwlexColors.TextTertiary)
-                            else Icon(Iconsax.ArrowRight, null, Modifier.size(18.dp), tint = OwlexColors.IconMuted)
+                            else Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (bad) Icon(Iconsax.DangerBold, "Could not connect", Modifier.padding(end = 6.dp).size(18.dp), tint = Color(0xFFE5A100))
+                                Icon(Iconsax.ArrowRight, null, Modifier.size(18.dp), tint = OwlexColors.IconMuted)
+                            }
                         }
                     }
                 }

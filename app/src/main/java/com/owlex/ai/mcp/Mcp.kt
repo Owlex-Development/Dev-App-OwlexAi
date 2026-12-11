@@ -7,6 +7,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -81,7 +82,27 @@ object Mcp {
         app = context.applicationContext
         _servers.value = runCatching { read() }.getOrElse { AppLog.w(TAG, "Could not read connectors: ${it.message}"); emptyList() }
         _usage.value = readUsage()
+        connectAll()
     }
+
+    /**
+     * Connects every connector that is on somewhere, one after another, so they are ready
+     * when a chat needs them: local ones in the Linux in use. A failure shows in the drawer.
+     */
+    fun connectAll() {
+        checks.launch {
+            val linux = LinuxEnv.selectedDistro()?.let(LinuxEnv::envOf)?.takeIf { it.rootfs.isDirectory }
+            for (s in _servers.value.filter { it.enabledIn.isNotEmpty() }) {
+                if (s.local && linux == null) continue
+                runCatching { connect(s, if (s.local) linux else null) }
+            }
+            val failed = _servers.value.count { statusOf(it) is Status.Failed }
+            AppLog.i(TAG, "Connected at start: ${_servers.value.size - failed} ready, $failed failed")
+        }
+    }
+
+    /** Some connector could not connect: the drawer shows a warning. */
+    val anyFailed: kotlinx.coroutines.flow.Flow<Boolean> = _status.map { all -> all.values.any { it is Status.Failed } }
 
     // ---- The list ----
 
@@ -299,7 +320,8 @@ object Mcp {
             val services = tools.groupBy { it.server.name }.entries.joinToString { (n, t) -> "$n (${t.size} tools)" }
             return "\n\nConnected services: $services. Their tools are given to you as functions. When the user asks about one " +
                 "of them (their repositories, pages, issues, searches…), call its functions to get the real answer instead of " +
-                "answering from memory or explaining in general. One call at a time; never invent results. The user may refuse a call."
+                "answering from memory or explaining in general. One call at a time; never invent results. The user may refuse a call. " +
+                FAILURES
         }
         val perTool = (14_000 / tools.size).coerceIn(160, 600)
         val list = tools.joinToString("\n") { o ->
@@ -322,8 +344,12 @@ object Mcp {
             "with the tool's full name and its arguments, then stop and wait:\n" +
             "```mcp\n{\"tool\": \"${tools.first().fullName}\", \"arguments\": {}}\n```\n" +
             "The app runs it and sends you the result; then continue. One block at a time. Use them when they help " +
-            "answer; never invent their results. Tools:\n$list"
+            "answer; never invent their results. $FAILURES Tools:\n$list"
     }
+
+    /** A tool that fails does not end the answer. */
+    private const val FAILURES = "If a tool or a connector fails, do not stop: say in one short line what failed and why " +
+        "(from its error), then go on with other tools or with what you have."
 
     fun find(tools: List<Offered>, name: String): Offered? =
         tools.firstOrNull { it.fullName == name } ?: tools.firstOrNull { it.tool.name == name } ?: tools.firstOrNull { name.endsWith("." + it.tool.name) }

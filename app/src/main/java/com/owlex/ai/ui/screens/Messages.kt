@@ -162,9 +162,10 @@ internal fun Conversation(
     onAnswerQuestions: (id: Long, answers: String?) -> Unit = { _, _ -> }
 ) {
     val listState = rememberLazyListState()
-    val last = messages.lastOrNull()
+    val last = messages.lastOrNull { it.tasks == null }
     val lastLength = (last?.text?.length ?: 0) + (last?.output?.length ?: 0)
-    val rows = rowsOf(messages, busy)
+    // Task lists show above the input, not in the conversation.
+    val rows = rowsOf(messages.filter { it.tasks == null }, busy)
     var following by remember { mutableStateOf(true) }
     // Follow the reply as it grows, unless the user scrolled up to read.
     LaunchedEffect(listState.isScrollInProgress) {

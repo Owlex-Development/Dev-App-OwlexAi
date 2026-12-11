@@ -52,7 +52,9 @@ data class ChatMessage(
     /** For a step that needs the user's OK: "ask" while waiting, then "allowed" or "denied". Not saved while asking. */
     val permission: String? = null,
     /** For Owly's questions to the user: a JSON list of {question, options, multiple}; the answers are in [text]. */
-    val questions: String? = null
+    val questions: String? = null,
+    /** Owly's task list at this point: a JSON list of {title, status}; not shown as a step. */
+    val tasks: String? = null
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -80,6 +82,18 @@ class ChatController(
     /** The user's answer to a step that asked for permission. */
     enum class Answer { Once, Always, Deny }
     private val waiting = mutableMapOf<Long, CompletableDeferred<Answer>>()
+
+    /** Owly's task list for the latest answer: empty when it keeps none (or the user wrote since). */
+    val currentTasks: List<Pair<String, String>>
+        get() {
+            val lastUser = messages.indexOfLast { it.fromUser }
+            val at = messages.indexOfLast { it.tasks != null }
+            if (at < 0 || at < lastUser) return emptyList()
+            return runCatching {
+                val a = JSONArray(messages[at].tasks)
+                (0 until a.length()).map { a.getJSONObject(it).let { t -> t.getString("title") to t.getString("status") } }
+            }.getOrDefault(emptyList())
+        }
 
     /** Where this conversation's permissions are kept: chats, or its project. */
     val permissionsScope: String get() = connectorsScope ?: Mcp.CHATS
@@ -213,6 +227,7 @@ class ChatController(
         val inLinux = linux() != null
         val turns = messages.filter { !it.note && !it.streaming }.map {
             when {
+                it.tool && it.tasks != null -> Turn("user", it.text)
                 it.tool && it.questions != null -> Turn("user", "The user's answers to your questions:\n" + it.text)
                 it.tool && it.mcpTool != null -> Turn("user", "Result of the tool ${it.mcpTool}:\n" + it.text)
                 it.tool -> Turn("user", "Output of your command:\n" + it.text)
@@ -225,12 +240,11 @@ class ChatController(
                     if (it.id in withFiles) Turn("user", it.text + where, it.attachments)
                     else Turn("user", it.text + (if (names.isNotEmpty()) "\n(Earlier attached: $names)" else "") + where)
                 }
-                // Tool blocks are left out of Owly's own words: the result that follows says what ran.
-                else -> Turn("assistant", MCP_BLOCK.replace(ASK_BLOCK.replace(it.text) { "[asked the user]" }) { m ->
-                    "[called " + (runCatching { JSONObject(m.groupValues[1].trim()).optString("tool") }.getOrNull() ?: "a tool") + "]"
-                }.ifBlank { "…" })
+                // Tool blocks are left out of Owly's own words (the result that follows says what ran):
+                // shown back to it, it would copy them as text instead of calling the tool.
+                else -> Turn("assistant", MCP_BLOCK.replace(ASK_BLOCK.replace(TASKS_BLOCK.replace(it.text, ""), ""), "").replace(CALLED, "").trim())
             }
-        }
+        }.filter { it.role != "assistant" || it.text.isNotBlank() }
         var size = 0
         var from = turns.size
         while (from > 0 && size + turns[from - 1].text.length <= budget) size += turns[--from].text.length
@@ -316,7 +330,7 @@ class ChatController(
                             update(replyId) { it.copy(status = null) }
                             tools = found
                             toolsPrompt = Mcp.promptFor(found, native = nativeCalls && Gemini.canCallFunctions(model.id)) +
-                                if (failed.isNotEmpty()) "\n(These connectors could not connect now: ${failed.joinToString()}.)" else ""
+                                if (failed.isNotEmpty()) "\n(These connectors could not connect now: ${failed.joinToString().take(1200)}. If the user wants one of them, say in one line why it failed and go on with the others.)" else ""
                         } else toolsPrompt = ""
                     }
                     val latest = AtomicReference("")
@@ -326,7 +340,7 @@ class ChatController(
                     val functions = if (native) declarations(tools) else null
                     val prompt = toolsPrompt + questionsPrompt(native)
                     val stopWhen = { text: String ->
-                        (linux != null && RUN_BLOCK.containsMatchIn(text)) || MCP_BLOCK.containsMatchIn(text) || ASK_BLOCK.containsMatchIn(text)
+                        (linux != null && RUN_BLOCK.containsMatchIn(text)) || MCP_BLOCK.containsMatchIn(text) || ASK_BLOCK.containsMatchIn(text) || TASKS_BLOCK.containsMatchIn(text)
                     }
                     val onText = { text: String ->
                         latest.set(text)
@@ -387,12 +401,21 @@ class ChatController(
                     val run = if (linux != null && more) RUN_BLOCK.find(written) else null
                     val useTool = if (more) MCP_BLOCK.find(written) else null
                     val question = if (more) ASK_BLOCK.find(written) else null
+                    val taskList = TASKS_BLOCK.find(written)
                     // The first block wins; what follows it is made up.
-                    val block = listOfNotNull(run, useTool, question).minByOrNull { it.range.first }
+                    val block = listOfNotNull(run, useTool, question, taskList).minByOrNull { it.range.first }
                     val command = run?.takeIf { it === block }
-                    val shown = block?.let { written.substring(0, it.range.last + 1) } ?: written
+                    // The task list is not part of what Owly says: it shows above the input.
+                    val tasksCall = block != null && (block === taskList ||
+                        (block === useTool && runCatching { JSONObject(useTool.groupValues[1].trim()).optString("tool") }.getOrNull() == TASKS_TOOL))
+                    val shown = block?.let { if (tasksCall) written.substring(0, it.range.first).trimEnd() else written.substring(0, it.range.last + 1) } ?: written
                     update(replyId) { it.copy(text = shown, streaming = false, stats = "${used.name} · $stats", status = null) }
                     AppLog.i("Chat", "$name · Owly (${used.id}): $shown")
+                    if (tasksCall) {
+                        val args = runCatching { JSONObject(block!!.groupValues[1].trim()) }.getOrNull() ?: JSONObject()
+                        updateTasks(args.optJSONObject("arguments") ?: args)
+                        continue
+                    }
                     if (block != null && block === question) {
                         askUser(runCatching { JSONObject(question.groupValues[1].trim()) }.getOrNull() ?: JSONObject())
                         continue
@@ -506,7 +529,7 @@ class ChatController(
 
     /** The connectors' tools and ask_user, as Gemini's function declarations. */
     private fun declarations(tools: List<Mcp.Offered>): JSONArray {
-        val out = JSONArray().put(ASK_DECLARATION)
+        val out = JSONArray().put(ASK_DECLARATION).put(TASKS_DECLARATION)
         val names = mutableMapOf<String, Mcp.Offered>()
         tools.forEach { o ->
             var n = o.fullName.replace(Regex("[^a-zA-Z0-9_.:-]"), "_").let { if (it.first().isLetter() || it.first() == '_') it else "_$it" }.take(64)
@@ -535,7 +558,31 @@ class ChatController(
         } else {
             "write one fenced block marked ask holding JSON, then stop and wait:\n" +
                 "```ask\n{\"questions\": [{\"question\": \"Which framework?\", \"options\": [\"React\", \"Vue\"], \"multiple\": false}]}\n```"
-        } + " Ask only when it really helps; up to 4 questions at a time, 2 to 4 short suggestions each."
+        } + " Ask only when it really helps; up to 4 questions at a time, 2 to 4 short suggestions each." +
+            "\n\nFor work of several steps (writing files, checking, running, fixing…), keep a short task list the user sees above " +
+            "the input: " + (if (native) "call $TASKS_TOOL" else "write a fenced block marked tasks holding the JSON") +
+            " with the whole list each time, {\"tasks\": [{\"title\": \"Write index.html\", \"status\": \"in_progress\"}, " +
+            "{\"title\": \"Run the server\", \"status\": \"pending\"}]}. Status is pending, in_progress, done or failed; one task " +
+            "in_progress at a time; update it as each step starts and ends. Not for a simple answer."
+
+    /** Keeps Owly's new task list ([args]: {"tasks": [...]}), shown above the input. */
+    private fun updateTasks(args: JSONObject) {
+        val list = args.optJSONArray("tasks") ?: JSONArray()
+        val clean = JSONArray()
+        for (i in 0 until minOf(list.length(), 30)) {
+            val t = list.optJSONObject(i) ?: continue
+            val title = t.optString("title").ifBlank { t.optString("content") }.trim()
+            if (title.isEmpty()) continue
+            val status = t.optString("status").lowercase().let { if (it in TASK_STATES) it else "pending" }
+            clean.put(JSONObject().put("title", title.take(120)).put("status", status))
+        }
+        val done = (0 until clean.length()).count { clean.getJSONObject(it).getString("status") == "done" }
+        AppLog.i(TAG, "$name: tasks $done/${clean.length()} done")
+        messages += ChatMessage(
+            System.nanoTime(), fromUser = false, tool = true,
+            text = "Task list updated ($done of ${clean.length()} done). Go on with the work.", tasks = clean.toString()
+        )
+    }
 
     private val answering = mutableMapOf<Long, CompletableDeferred<String?>>()
 
@@ -665,13 +712,34 @@ class ChatController(
     private companion object {
         const val TAG = "Chat"
         /** Commands the model may run for one message before it has to answer. */
-        const val MAX_COMMANDS = 20
+        const val MAX_COMMANDS = 40
         /** About 15K tokens of chat sent with each request. */
         const val HISTORY_CHARS = 48_000
         /** A command for Linux: a fenced block marked run. */
         /** A command that writes a file: here-documents, echo or printf into a file, sed -i. */
         private val EDIT = Regex("""^\s*(?:(?:cat|tee)\s*>>?\s*[^\s<>|;&]+\s*<<|(?:echo|printf)\s[\s\S]*>>?\s*[^\s<>|;&]+\s*$|sed\s+-i)""")
+        const val TASKS_TOOL = "update_tasks"
+        private val TASK_STATES = setOf("pending", "in_progress", "done", "failed")
+        val TASKS_BLOCK = Regex("```tasks[ \\t]*\\n([\\s\\S]*?)\\n?```")
+        private val TASKS_DECLARATION: JSONObject get() = JSONObject()
+            .put("name", TASKS_TOOL)
+            .put("description", "Shows the user your task list for work of several steps. Send the whole list each time, with each task's status.")
+            .put(
+                "parametersJsonSchema", JSONObject().put("type", "object").put("required", JSONArray().put("tasks")).put(
+                    "properties", JSONObject().put(
+                        "tasks", JSONObject().put("type", "array").put(
+                            "items", JSONObject().put("type", "object").put("required", JSONArray().put("title").put("status")).put(
+                                "properties", JSONObject()
+                                    .put("title", JSONObject().put("type", "string"))
+                                    .put("status", JSONObject().put("type", "string").put("enum", JSONArray().put("pending").put("in_progress").put("done").put("failed")))
+                            )
+                        )
+                    )
+                )
+            )
         const val ASK_TOOL = "ask_user"
+        /** What older versions put in place of a tool block; the model copied it. */
+        private val CALLED = Regex("""\[(?:called [^\]\n]{1,80}|asked the user)\]""")
         val ASK_BLOCK = Regex("```ask[ \\t]*\\n([\\s\\S]*?)\\n?```")
         private val ASK_DECLARATION: JSONObject get() = JSONObject()
             .put("name", ASK_TOOL)
