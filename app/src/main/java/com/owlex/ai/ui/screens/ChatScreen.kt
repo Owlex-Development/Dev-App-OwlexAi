@@ -1,5 +1,6 @@
 package com.owlex.ai.ui.screens
 
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.draw.rotate
 import androidx.compose.foundation.layout.offset
 import androidx.compose.animation.core.animateFloatAsState
@@ -324,7 +325,7 @@ fun ChatScreen(
             // Owly's task list, joined to the top of the input.
             chat?.let { c ->
                 val tasks = c.currentTasks
-                if (tasks.isNotEmpty()) TaskBar(tasks, working = c.busy, modifier = Modifier.padding(horizontal = OwlexSpace.sm + 14.dp))
+                if (tasks.isNotEmpty()) TaskBar(tasks, working = c.busy, modifier = Modifier.padding(horizontal = OwlexSpace.sm))
             }
             Composer(
                 value = input,
@@ -659,12 +660,17 @@ private fun TaskBar(tasks: List<Pair<String, String>>, working: Boolean, modifie
     val done = tasks.count { it.second == "done" }
     val failed = tasks.count { it.second == "failed" }
     val current = tasks.firstOrNull { it.second == "in_progress" } ?: tasks.firstOrNull { it.second == "pending" }
-    val shape = RoundedCornerShape(topStart = 18.dp, topEnd = 18.dp)
+    val shape = RoundedCornerShape(topStart = OwlexRadius.Composer, topEnd = OwlexRadius.Composer)
     val rotation by animateFloatAsState(if (open) 180f else 0f, label = "tasks chevron")
     Column(
         modifier
             .fillMaxWidth()
-            .offset(y = 1.dp)
+            // Its foot goes on under the input, which is drawn over it: the two read as one.
+            .layout { measurable, constraints ->
+                val p = measurable.measure(constraints)
+                val under = TASK_UNDER.roundToPx()
+                layout(p.width, (p.height - under).coerceAtLeast(0)) { p.place(0, 0) }
+            }
             .clip(shape)
             .background(OwlexColors.Surface)
             .border(OwlexSize.Hairline, OwlexColors.Border, shape)
@@ -710,10 +716,12 @@ private fun TaskBar(tasks: List<Pair<String, String>>, working: Boolean, modifie
                 }
             }
         }
+        Spacer(Modifier.height(TASK_UNDER))
     }
 }
 
 private val TASK_ROW = 38.dp
+private val TASK_UNDER = 30.dp
 
 /** A task's state: green tick, red cross, a turning ring (in progress), or an empty ring. */
 @Composable

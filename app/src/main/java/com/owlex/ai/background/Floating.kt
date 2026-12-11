@@ -113,7 +113,14 @@ object Floating {
 
     /** Owly floats over the other apps: called when the user leaves the app. */
     fun showBubble(context: Context) {
-        if (!enabled(context) || Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !canNotify(context)) return
+        if (!enabled(context)) return
+        // The chat head, like Messenger's, when Android lets Owly draw over other apps;
+        // otherwise Android's own bubble (which some phones do not show).
+        if (ChatHead.allowed(context)) { ChatHead.show(context); return }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R || !canNotify(context)) {
+            AppLog.i(TAG, "No floating Owly: no overlay permission${if (!canNotify(context)) " and no notifications" else ""}")
+            return
+        }
         runCatching {
             channels(context)
             val icon = IconCompat.createWithResource(context, R.mipmap.ic_launcher)
@@ -162,6 +169,7 @@ object Floating {
     }
 
     fun hideBubble(context: Context) {
+        ChatHead.hide(context)
         NotificationManagerCompat.from(context).cancel(BUBBLE_ID)
     }
 }

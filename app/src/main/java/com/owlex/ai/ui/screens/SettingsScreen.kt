@@ -328,6 +328,7 @@ private fun FloatingGroup() {
         onDispose { owner.lifecycle.removeObserver(o) }
     }
     val allowed = remember(checks) { F.bubblesAllowed(context) }
+    val overlay = remember(checks) { com.owlex.ai.background.ChatHead.allowed(context) }
     val notify = remember(checks) { F.canNotify(context) }
     Group {
         Row(
@@ -350,7 +351,16 @@ private fun FloatingGroup() {
                 )
             )
         }
-        if (on && android.os.Build.VERSION.SDK_INT >= 30) {
+        if (on) {
+            Divider()
+            ActionRow(
+                Iconsax.Setting,
+                if (overlay) "Chat head is allowed" else "Allow the chat head",
+                if (overlay) "Owly floats over other apps like Messenger's chat heads; drag it to the × to put it away"
+                else "Turn on \"Display over other apps\" for Owlex, so Owly floats like Messenger's chat heads"
+            ) { runCatching { context.startActivity(com.owlex.ai.background.ChatHead.permissionIntent(context)) } }
+        }
+        if (on && !overlay && android.os.Build.VERSION.SDK_INT >= 30) {
             Divider()
             if (!notify) {
                 ActionRow(Iconsax.InfoCircle, "Allow notifications", "Bubbles are notifications: Android needs your OK first") {

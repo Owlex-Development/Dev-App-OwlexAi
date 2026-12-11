@@ -124,8 +124,11 @@ private fun statusLine(server: McpServer): Pair<String, Boolean> {
             server.enabledIn.count { it.startsWith("project-") }.takeIf { it > 0 }?.let { if (it == 1) "1 project" else "$it projects" }
         ).joinToString(" and ").replaceFirstChar { it.uppercase() }
     }
+    val failure = Mcp.failureOf(server)
     return when (val s = Mcp.statusOf(server)) {
-        is Mcp.Status.Ready -> "${s.tools.size} tools · $where${if (used > 0) " · used $used× today" else ""}" to false
+        // Ready somewhere but failed elsewhere (a project's Linux): both are said.
+        is Mcp.Status.Ready -> if (failure != null) "${s.tools.size} tools · failed in ${failure.first}: ${failure.second}" to true
+            else "${s.tools.size} tools · $where${if (used > 0) " · used $used× today" else ""}" to false
         is Mcp.Status.Connecting -> s.line to false
         is Mcp.Status.Failed -> s.reason to true
         Mcp.Status.Off -> "$where${if (used > 0) " · used $used× today" else ""}" to false
@@ -531,6 +534,14 @@ private fun ConnectorSheet(id: String, onDismiss: () -> Unit) {
                     Spacer(Modifier.width(OwlexSpace.sm))
                     Text(line, Modifier.weight(1f), style = OwlexType.Body, color = OwlexColors.TextPrimary)
                     Text("Check", Modifier.clip(RoundedCornerShape(8.dp)).clickable { Mcp.check(server.id) }.padding(6.dp), style = OwlexType.Hint, color = Color(0xFF2659A8))
+                }
+            }
+            Mcp.failureOf(server)?.takeIf { status !is Mcp.Status.Failed }?.let { (where, why) ->
+                Spacer(Modifier.height(OwlexSpace.sm))
+                Row(verticalAlignment = Alignment.Top) {
+                    Icon(Iconsax.DangerBold, null, Modifier.padding(top = 2.dp).size(16.dp), tint = Color(0xFFE5A100))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Failed in $where: $why", style = OwlexType.Hint, color = OwlexColors.Error)
                 }
             }
             // What installing and starting it printed: read-only, like a terminal.

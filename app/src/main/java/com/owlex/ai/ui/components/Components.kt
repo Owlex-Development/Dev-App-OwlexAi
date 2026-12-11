@@ -11,6 +11,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -428,3 +431,30 @@ fun Modifier.edgeFade(top: Dp = OwlexSize.EdgeFade, bottom: Dp = OwlexSize.EdgeF
             )
         }
     }
+
+/**
+ * The app as a card floating over other apps ([enabled], from Owly's chat head): the bottom
+ * of the screen, rounded on top, over a light shade; a tap on the shade closes it.
+ */
+@Composable
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+fun FloatingFrame(enabled: Boolean, onClose: () -> Unit, content: @Composable () -> Unit) {
+    if (!enabled) { content(); return }
+    androidx.compose.foundation.layout.Box(
+        Modifier.fillMaxSize()
+            .background(androidx.compose.ui.graphics.Color.Black.copy(alpha = 0.32f))
+            .clickable(interactionSource = null, indication = null, onClick = onClose)
+    ) {
+        val shape = RoundedCornerShape(topStart = 26.dp, topEnd = 26.dp)
+        androidx.compose.foundation.layout.Box(
+            Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .fillMaxHeight(0.84f)
+                .clip(shape)
+                .background(OwlexColors.Background)
+                .clickable(interactionSource = null, indication = null) {}
+                // The card is not under the status bar: no room kept for it.
+                .consumeWindowInsets(androidx.compose.foundation.layout.WindowInsets.statusBars)
+        ) { content() }
+    }
+}

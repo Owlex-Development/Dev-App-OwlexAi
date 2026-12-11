@@ -146,6 +146,14 @@ object Mcp {
 
     private fun setStatus(key: String, s: Status) = _status.update { it + (key to s) }
 
+    /** Where [server] could not connect (a Linux, or online) and why; null when nowhere. */
+    fun failureOf(server: McpServer): Pair<String, String>? = _status.value.entries
+        .firstOrNull { (k, v) -> v is Status.Failed && (k == server.id || k.startsWith(server.id + "@")) }
+        ?.let { (k, v) ->
+            val where = k.substringAfter('@', "").let { w -> if (w.startsWith("project-")) "a project's Linux" else w.ifEmpty { "online" } }
+            where to (v as Status.Failed).reason
+        }
+
     private val _console = MutableStateFlow<Map<String, String>>(emptyMap())
     /**
      * What each connector's install and start printed, by its id: shown read-only, like a
@@ -170,6 +178,8 @@ object Mcp {
         return lock.withLock {
             connections[key]?.takeIf { it.alive }?.let { return@withLock it }
             connections.remove(key)?.close()
+            val started = System.currentTimeMillis()
+            AppLog.i(TAG, "Connecting ${server.name} (${server.id}) ${if (server.local) "in ${env?.key ?: "no Linux"}: ${server.command}" else "at ${server.url}"}")
             try {
                 val c = if (server.local) {
                     val linux = env ?: throw McpError("Needs a Linux: install one in Linux first")
@@ -185,13 +195,14 @@ object Mcp {
                 val tools = c.listTools()
                 connections[key] = c
                 setStatus(key, Status.Ready(tools))
-                AppLog.i(TAG, "${server.name} connected${env?.let { " in ${it.key}" } ?: ""}: ${tools.size} tools")
+                AppLog.i(TAG, "${server.name} connected${env?.let { " in ${it.key}" } ?: ""}: ${tools.size} tools in ${System.currentTimeMillis() - started} ms (${tools.joinToString(", ") { it.name }.take(800)})")
                 c
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
                 val reason = e.message ?: e.javaClass.simpleName
                 setStatus(key, Status.Failed(reason))
-                AppLog.w(TAG, "${server.name} failed: $reason")
+                AppLog.w(TAG, "${server.name} failed${env?.let { " in ${it.key}" } ?: ""} after ${System.currentTimeMillis() - started} ms: $reason" +
+                    (_console.value[server.id]?.takeIf { server.local && it.isNotBlank() }?.let { "\n--- its output (last lines) ---\n" + it.trimEnd().lines().takeLast(40).joinToString("\n") } ?: ""))
                 throw if (e is McpError) e else McpError(reason)
             }
         }
@@ -217,8 +228,12 @@ object Mcp {
         say("Starting ${server.name}…")
         consoleLine(server.id, "$ ${server.command}")
         val vars = server.catalog?.fields?.mapNotNull { f -> f.env?.let { name -> server.values[f.key]?.takeIf { it.isNotBlank() }?.let { name to it } } }?.toMap().orEmpty()
+        // Each Node connector downloads into its own npm cache: npm's shared cache breaks
+        // ("syscall rename") when two programs use it at once inside proot.
+        val cache = if (server.runtime == McpCatalog.Runtime.Node || server.command.orEmpty().startsWith("npx")) mapOf("npm_config_cache" to "/root/.cache/owly-npm/${server.id}") else emptyMap()
+        AppLog.i(TAG, "Starting ${server.name} in ${env.key}: ${server.command} (keys given: ${vars.keys.joinToString().ifEmpty { "none" }})")
         val secrets = vars.values.filter { it.length >= 4 }
-        val c = StdioMcp(env, server.command!!, vars, server.id) { line ->
+        val c = StdioMcp(env, server.command!!, vars + cache, server.id) { line ->
             // A program could print a key it was given: never shown.
             consoleLine(server.id, secrets.fold(line) { acc, v -> acc.replace(v, "••••") })
         }
@@ -301,12 +316,16 @@ object Mcp {
             val c = connect(offered.server, env)
             val r = c.callTool(offered.tool.name, arguments)
             count(offered.server.id, r.isError, r.text.length)
-            AppLog.i(TAG, "${offered.fullName} ${if (r.isError) "failed" else "ok"} in ${System.currentTimeMillis() - started} ms, ${r.text.length} chars")
+            AppLog.log(
+                if (r.isError) "W" else "I", TAG,
+                "${offered.fullName} ${if (r.isError) "failed" else "ok"} in ${System.currentTimeMillis() - started} ms, ${r.text.length} chars; " +
+                    "arguments ${arguments.toString().take(400)}" + if (r.isError) "\n${r.text.take(1500)}" else ""
+            )
             r
         } catch (e: Exception) {
             if (e is kotlinx.coroutines.CancellationException) throw e
             count(offered.server.id, true, 0)
-            AppLog.w(TAG, "${offered.fullName} failed: ${e.message}")
+            AppLog.w(TAG, "${offered.fullName} could not run after ${System.currentTimeMillis() - started} ms (arguments ${arguments.toString().take(400)}): ${e.message}")
             // A dropped connection is made again next time.
             disconnect(offered.server.id)
             McpResult("The tool could not run: ${e.message}", true)

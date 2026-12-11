@@ -45,6 +45,9 @@ open class MainActivity : ComponentActivity() {
     /** True in Owly's floating bubble ([BubbleActivity]). */
     open val inBubble: Boolean get() = false
 
+    /** True in the window opened from the chat head: the app in a card over other apps. */
+    open val floatingWindow: Boolean get() = false
+
     companion object {
         /** The conversation to open, "c:<id>" or "p:<id>". */
         const val EXTRA_TARGET = "target"
@@ -88,6 +91,7 @@ open class MainActivity : ComponentActivity() {
             }
 
             OwlexTheme(dark) {
+              com.owlex.ai.ui.components.FloatingFrame(floatingWindow, onClose = { finish() }) {
                 var stack by rememberSaveable { mutableStateOf(listOf(Screen.Main)) }
                 val updateState by UpdateManager.state.collectAsState()
                 // The chat on the main page ("c:<id>", or "p:<id>" for a project's), and the
@@ -189,6 +193,7 @@ open class MainActivity : ComponentActivity() {
                         Screen.Linux -> LinuxScreen(onBack = ::back, onOpenTerminal = { terminalEnv = null; open(Screen.Terminal) })
                     }
                 }
+              }
             }
         }
     }
@@ -205,6 +210,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onStart() {
         super.onStart()
+        AppLog.i("App", "${javaClass.simpleName} on screen")
         if (!inBubble) {
             // Keeps working once the user leaves; the bubble goes while the app is on screen.
             com.owlex.ai.background.Floating.start(this)
@@ -214,6 +220,7 @@ open class MainActivity : ComponentActivity() {
 
     override fun onStop() {
         super.onStop()
+        AppLog.i("App", "${javaClass.simpleName} left the screen")
         if (!inBubble && !isChangingConfigurations && !isFinishing) com.owlex.ai.background.Floating.showBubble(this)
         // Leaving the app: make sure GitHub has the latest log.
         LogUploader.uploadNow()

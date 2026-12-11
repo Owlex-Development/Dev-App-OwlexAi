@@ -242,7 +242,9 @@ internal fun Conversation(
 /** A reply as shown: the ```run block it ends with is drawn as a command row instead. */
 private fun shownText(text: String): String {
     val at = listOf(text.indexOf("```run"), text.indexOf("```mcp"), text.indexOf("```ask")).filter { it >= 0 }.minOrNull() ?: -1
-    return if (at < 0) text else text.substring(0, at).trimEnd()
+    // What older versions put in a reply in place of a tool, and the model copied: not shown.
+    val clean = text.replace(Regex("""\[(?:called [^\]\n]{1,80}|asked the user)\]"""), "").trimEnd()
+    return if (at < 0) clean else text.substring(0, at).trimEnd()
 }
 
 /** The user's message: a grey bubble on the right, at most four fifths of the width. */

@@ -12,6 +12,8 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Owly's chat head, floating over other apps like Messenger's. -->
+    <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
 
     <!-- The phone's speech recognizer and voice, for live voice chat. -->
     <queries>
@@ -48,6 +50,15 @@
             android:documentLaunchMode="always"
             android:exported="false"
             android:resizeableActivity="true"
+            android:windowSoftInputMode="adjustResize" />
+
+        <activity
+            android:name=".FloatingChatActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleTask"
+            android:taskAffinity="${applicationId}.floating"
+            android:theme="@style/Theme.OwlexAi.Floating"
             android:windowSoftInputMode="adjustResize" />
 
         <service
