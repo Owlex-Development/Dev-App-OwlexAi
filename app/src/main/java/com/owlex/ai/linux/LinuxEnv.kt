@@ -142,6 +142,11 @@ object LinuxEnv {
         if (_states.value[d.id] is State.Installing) return
         AppLog.i(TAG, "Install requested: ${d.id} (${d.image}:${d.tag})")
         scope.launch {
+            // The phone must not sleep while the Linux downloads and installs: with the screen
+            // off it stopped the work for an hour.
+            val awake = (app.getSystemService(Context.POWER_SERVICE) as android.os.PowerManager)
+                .newWakeLock(android.os.PowerManager.PARTIAL_WAKE_LOCK, "owlexai:linux-install")
+                .apply { setReferenceCounted(false); acquire(60 * 60 * 1000L) }
             try {
                 set(d, State.Installing("Finding ${d.name}", 0, 0))
                 val (token, layers) = DockerPull.layers(d.image, d.tag)
@@ -183,6 +188,7 @@ object LinuxEnv {
                 AppLog.e(TAG, "${d.id}: install failed", e)
                 set(d, State.Failed(e.message ?: e.javaClass.simpleName))
             } finally {
+                runCatching { if (awake.isHeld) awake.release() }
                 LogUploader.uploadNow()
             }
         }
