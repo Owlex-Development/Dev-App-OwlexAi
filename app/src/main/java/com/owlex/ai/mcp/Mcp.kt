@@ -4,6 +4,8 @@ import android.content.Context
 import com.owlex.ai.AppLog
 import com.owlex.ai.linux.LinuxEnv
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -292,22 +294,33 @@ object Mcp {
 
     /**
      * The tools of the connectors on in [scope], connecting them ([env]: the Linux local ones
-     * run in). One that cannot connect is left out and named in the second list.
+     * run in). One that cannot connect is left out and named in the second list. A first start
+     * can take minutes (npx downloads the program): the answer waits at most [waitMs] in all,
+     * and those still starting go on in the background, named in the third list; [readyTools]
+     * gives their tools once they are up.
      */
-    suspend fun toolsFor(scope: String, env: LinuxEnv.Env?, onLine: (String) -> Unit = {}): Pair<List<Offered>, List<String>> {
+    suspend fun toolsFor(scope: String, env: LinuxEnv.Env?, waitMs: Long = 25_000, onLine: (String) -> Unit = {}): Triple<List<Offered>, List<String>, List<String>> {
+        val servers = enabledFor(scope)
+        val jobs = servers.map { s -> s to checks.async { runCatching { connect(s, env, onLine) } } }
+        val until = System.currentTimeMillis() + waitMs
         val offered = mutableListOf<Offered>()
         val failed = mutableListOf<String>()
-        for (s in enabledFor(scope)) {
-            try {
-                connect(s, env, onLine)
-                (_status.value[keyOf(s, env)] as? Status.Ready)?.tools?.forEach { offered += Offered(s, it) }
-            } catch (e: Exception) {
-                if (e is kotlinx.coroutines.CancellationException) throw e
-                failed += "${s.name} (${e.message})"
+        val starting = mutableListOf<String>()
+        for ((s, job) in jobs) {
+            val result = withTimeoutOrNull((until - System.currentTimeMillis()).coerceAtLeast(1)) { job.await() }
+            when {
+                result == null -> starting += s.name
+                result.isFailure -> failed += "${s.name} (${result.exceptionOrNull()?.message})"
+                else -> (_status.value[keyOf(s, env)] as? Status.Ready)?.tools?.forEach { offered += Offered(s, it) }
             }
         }
-        return offered to failed
+        if (starting.isNotEmpty()) AppLog.i(TAG, "Answering without ${starting.joinToString()} for now: still starting in ${env?.key ?: "no Linux"}")
+        return Triple(offered, failed, starting)
     }
+
+    /** The tools of the connectors on in [scope] that are connected now, without waiting. */
+    fun readyTools(scope: String, env: LinuxEnv.Env?): List<Offered> =
+        enabledFor(scope).flatMap { s -> (_status.value[keyOf(s, env)] as? Status.Ready)?.tools?.map { Offered(s, it) }.orEmpty() }
 
     /** Runs [tool] with [arguments]; counted in today's use. */
     suspend fun call(offered: Offered, env: LinuxEnv.Env?, arguments: JSONObject): McpResult {

@@ -317,6 +317,8 @@ class ChatController(
                 var tools: List<Mcp.Offered> = emptyList()
                 // Task-list updates in a row with nothing else done: some models only send the list again and again.
                 var listOnly = 0
+                var starting: List<String> = emptyList()
+                var failedNote = ""
                 // The model may run Linux commands: write, run what it asked, write again.
                 for (step in 0 until MAX_COMMANDS + 1) {
                     val linux = linux()
@@ -326,21 +328,39 @@ class ChatController(
                     if (step == 0) {
                         val scopeKey = connectorsScope
                         if (scopeKey != null && Mcp.enabledFor(scopeKey).isNotEmpty()) {
-                            val (found, failed) = Mcp.toolsFor(scopeKey, connectorsLinux()) { line ->
+                            val (found, failed, later) = Mcp.toolsFor(scopeKey, connectorsLinux()) { line ->
                                 scope.launch { update(replyId) { if (it.streaming) it.copy(status = line) else it } }
                             }
                             update(replyId) { it.copy(status = null) }
                             tools = found
-                            toolsPrompt = Mcp.promptFor(found, native = nativeCalls && Gemini.canCallFunctions(model.id)) +
-                                if (failed.isNotEmpty()) "\n(These connectors could not connect now: ${failed.joinToString().take(1200)}. If the user wants one of them, say in one line why it failed and go on with the others.)" else ""
+                            failedNote = if (failed.isNotEmpty()) "\n(These connectors could not connect now: ${failed.joinToString().take(1200)}. If the user wants one of them, say in one line why it failed and go on with the others.)" else ""
+                            starting = later
+                            toolsPrompt = Mcp.promptFor(found, native = nativeCalls && Gemini.canCallFunctions(model.id)) + failedNote + startingNote(starting)
                         } else toolsPrompt = ""
+                    } else if (starting.isNotEmpty()) {
+                        // Connectors that were still starting: their tools join as soon as they are up.
+                        val scopeKey = connectorsScope
+                        if (scopeKey != null) {
+                            val now = Mcp.readyTools(scopeKey, connectorsLinux())
+                            if (now.size > tools.size) {
+                                val names = now.map { it.server.name }.toSet()
+                                starting = starting.filter { it !in names }
+                                AppLog.i(TAG, "$name: ${names.joinToString()} ready now; ${now.size} tools")
+                                tools = now
+                                toolsPrompt = Mcp.promptFor(now, native = nativeCalls && Gemini.canCallFunctions(model.id)) + failedNote + startingNote(starting)
+                            }
+                        }
                     }
                     val latest = AtomicReference("")
                     // Gemini's own function calling for connectors and questions where the model has
                     // it: no tool block is written as text, which Google's filter sometimes stops.
                     val native = nativeCalls && Gemini.canCallFunctions(model.id)
-                    val functions = if (native) declarations(tools) else null
-                    val prompt = toolsPrompt + questionsPrompt(native)
+                    // After two task-list updates in a row with nothing done, the list is put away until
+                    // Owly does a step: some models only send the list again and again.
+                    val listAllowed = listOnly < 2
+                    val functions = if (native) declarations(tools, withTasks = listAllowed) else null
+                    val prompt = toolsPrompt + questionsPrompt(native) + if (listAllowed) "" else
+                        "\n\nThe task list is already shown and cannot be sent now. Do the task in progress itself: run a command or call a tool for it."
                     val stopWhen = { text: String ->
                         (linux != null && RUN_BLOCK.containsMatchIn(text)) || MCP_BLOCK.containsMatchIn(text) || ASK_BLOCK.containsMatchIn(text) || TASKS_BLOCK.containsMatchIn(text)
                     }
@@ -415,9 +435,9 @@ class ChatController(
                     AppLog.i("Chat", "$name · Owly (${used.id}): $shown")
                     if (tasksCall) {
                         val args = runCatching { JSONObject(block!!.groupValues[1].trim()) }.getOrNull() ?: JSONObject()
-                        val changed = updateTasks(args.optJSONObject("arguments") ?: args, listOnly)
-                        listOnly = if (changed) listOnly.coerceAtMost(1) + 1 else listOnly + 1
-                        if (listOnly >= 4) {
+                        updateTasks(args.optJSONObject("arguments") ?: args, listOnly)
+                        listOnly++
+                        if (listOnly >= 5) {
                             AppLog.w(TAG, "$name: only task-list updates $listOnly times in a row; stopping")
                             break
                         }
@@ -532,12 +552,17 @@ class ChatController(
     /** Off once Google refused this chat's functions: tools are then described as text. */
     private var nativeCalls = true
 
+    /** Tells Owly which connectors are still starting (their tools come once they are up). */
+    private fun startingNote(names: List<String>): String = if (names.isEmpty()) "" else
+        "\n(Still starting, not usable yet: ${names.joinToString()}. Their tools are added as soon as they are ready; " +
+            "do the rest of the work meanwhile and do not wait for them.)"
+
     /** The names the functions were given (Gemini allows 64 characters, a few signs), to the tools. */
     private var declared: Map<String, Mcp.Offered> = emptyMap()
 
     /** The connectors' tools and ask_user, as Gemini's function declarations. */
-    private fun declarations(tools: List<Mcp.Offered>): JSONArray {
-        val out = JSONArray().put(ASK_DECLARATION).put(TASKS_DECLARATION)
+    private fun declarations(tools: List<Mcp.Offered>, withTasks: Boolean = true): JSONArray {
+        val out = JSONArray().put(ASK_DECLARATION).apply { if (withTasks) put(TASKS_DECLARATION) }
         val names = mutableMapOf<String, Mcp.Offered>()
         tools.forEach { o ->
             var n = o.fullName.replace(Regex("[^a-zA-Z0-9_.:-]"), "_").let { if (it.first().isLetter() || it.first() == '_') it else "_$it" }.take(64)
