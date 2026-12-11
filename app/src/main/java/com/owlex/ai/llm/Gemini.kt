@@ -122,6 +122,48 @@ object Gemini {
         runCatching { refresh() }
     }
 
+    /** How one model did when tried: [kept] false when it was removed from the list. */
+    data class Tried(val model: Model, val works: Boolean, val kept: Boolean, val note: String)
+
+    /**
+     * Asks every model in the list for a one-word answer, and removes the ones Google does not
+     * serve to this key (gone, not free, not for chat). A model that is only busy or out of
+     * today's requests stays. [onModel] hears which one is being tried.
+     */
+    suspend fun testModels(onModel: (index: Int, total: Int, name: String) -> Unit, onResult: (Tried) -> Unit) = withContext(Dispatchers.IO) {
+        val key = key() ?: return@withContext
+        val list = _models.value.toList()
+        AppLog.i(TAG, "Testing ${list.size} models")
+        list.forEachIndexed { i, m ->
+            onModel(i, list.size, m.name)
+            val body = JSONObject()
+                .put("contents", JSONArray().put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text", "Reply with the word OK.")))))
+                .put("generationConfig", JSONObject().put("maxOutputTokens", 16))
+            val tried = try {
+                val c = open("models/${m.id}:generateContent", key, body.toString())
+                val code = c.responseCode
+                if (code == 200) {
+                    c.disconnect()
+                    Tried(m, works = true, kept = true, note = "Works")
+                } else {
+                    val problem = failure(c, m.id)
+                    c.disconnect()
+                    val text = problem.message.orEmpty()
+                    // Not served here at all: gone, unknown, or not a model to chat with.
+                    val useless = problem is Gone || code == 404 ||
+                        (code == 400 && (text.contains("not supported", true) || text.contains("not found", true)))
+                    if (useless && _models.value.any { it.id == m.id }) hide(m.id)
+                    val kept = _models.value.any { it.id == m.id }
+                    Tried(m, works = false, kept = kept, note = if (kept) text.take(140) else "Removed: ${if (code == 429) "no free use" else "Google does not offer it to this key"}")
+                }
+            } catch (e: java.io.IOException) {
+                Tried(m, works = false, kept = true, note = "Could not reach Google")
+            }
+            AppLog.i(TAG, "Test ${m.id}: ${if (tried.works) "works" else tried.note}")
+            onResult(tried)
+        }
+    }
+
     fun removeKey() {
         Settings.setGoogleKey(app, null)
         Settings.setGeminiModels(app, null)

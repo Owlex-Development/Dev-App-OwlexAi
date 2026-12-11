@@ -203,7 +203,11 @@ class HttpMcp(private val url: String, private val headers: Map<String, String>)
 }
 
 /** A local connector: a program inside a Linux, one JSON message a line on stdin and stdout. */
-class StdioMcp(private val env: LinuxEnv.Env, private val command: String, private val vars: Map<String, String>, private val tag: String) : McpConnection() {
+class StdioMcp(
+    private val env: LinuxEnv.Env, private val command: String, private val vars: Map<String, String>, private val tag: String,
+    /** Each line the program writes to stderr (download progress, logs), for the install view. */
+    private val onLog: (String) -> Unit = {}
+) : McpConnection() {
     private var process: Process? = null
     private var writer: BufferedWriter? = null
     private val waiting = ConcurrentHashMap<String, CompletableDeferred<JSONObject>>()
@@ -236,6 +240,7 @@ class StdioMcp(private val env: LinuxEnv.Env, private val command: String, priva
                 p.errorStream.bufferedReader().forEachLine { text ->
                     if (errors.length > 8000) errors.delete(0, 4000)
                     errors.append(text).append('\n')
+                    onLog(text)
                 }
             }
         }, "mcp-$tag-err").start()

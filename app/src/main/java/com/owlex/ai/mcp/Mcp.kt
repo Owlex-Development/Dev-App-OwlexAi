@@ -125,6 +125,18 @@ object Mcp {
 
     private fun setStatus(key: String, s: Status) = _status.update { it + (key to s) }
 
+    private val _console = MutableStateFlow<Map<String, String>>(emptyMap())
+    /**
+     * What each connector's install and start printed, by its id: shown read-only, like a
+     * terminal, while it installs. Keys never appear here: only the commands and their output.
+     */
+    val console: StateFlow<Map<String, String>> = _console.asStateFlow()
+
+    private fun consoleLine(id: String, text: String) = _console.update { all ->
+        val next = (all[id].orEmpty() + text.replace("\r", "\n") + "\n").let { if (it.length > 24_000) it.takeLast(20_000) else it }
+        all + (id to next)
+    }
+
     // ---- Connecting ----
 
     /**
@@ -161,17 +173,27 @@ object Mcp {
 
     private suspend fun startLocal(server: McpServer, env: LinuxEnv.Env, key: String, onLine: (String) -> Unit): McpConnection {
         fun say(line: String) { setStatus(key, Status.Connecting(line)); onLine(line) }
+        _console.update { it + (server.id to "") }
         server.runtime?.let { runtime ->
             if (!shell(env, McpCatalog.checkOf(runtime), 30)) {
                 say("Installing ${runtime.label} in ${env.distro.name}…")
                 AppLog.i(TAG, "Installing ${runtime.label} in ${env.key} for ${server.name}")
-                shell(env, McpCatalog.setupOf(runtime), 900)
-                if (!shell(env, McpCatalog.checkOf(runtime), 30)) throw McpError("Could not install ${runtime.label} in ${env.distro.name}")
+                consoleLine(server.id, "# Installing ${runtime.label} in ${env.distro.name}")
+                shell(env, McpCatalog.setupOf(runtime), 900, log = server.id)
+                if (!shell(env, McpCatalog.checkOf(runtime), 30)) {
+                    consoleLine(server.id, "# Could not install ${runtime.label}")
+                    throw McpError("Could not install ${runtime.label} in ${env.distro.name}")
+                }
             }
         }
         say("Starting ${server.name}…")
+        consoleLine(server.id, "$ ${server.command}")
         val vars = server.catalog?.fields?.mapNotNull { f -> f.env?.let { name -> server.values[f.key]?.takeIf { it.isNotBlank() }?.let { name to it } } }?.toMap().orEmpty()
-        val c = StdioMcp(env, server.command!!, vars, server.id)
+        val secrets = vars.values.filter { it.length >= 4 }
+        val c = StdioMcp(env, server.command!!, vars, server.id) { line ->
+            // A program could print a key it was given: never shown.
+            consoleLine(server.id, secrets.fold(line) { acc, v -> acc.replace(v, "••••") })
+        }
         withContext(Dispatchers.IO) { c.start() }
         // The first start downloads the program: it can take minutes.
         c.initialize(300_000)
@@ -179,13 +201,13 @@ object Mcp {
     }
 
     /** Runs [command] in [env] apart from the model's shell; true when it ends with 0. */
-    private suspend fun shell(env: LinuxEnv.Env, command: String, seconds: Long): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun shell(env: LinuxEnv.Env, command: String, seconds: Long, log: String? = null): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val p = ProcessBuilder(LinuxEnv.prootArgs(env, listOf(LinuxEnv.shellOf(env), "-lc", command), term = "dumb"))
                 .redirectErrorStream(true)
                 .also { it.environment().putAll(LinuxEnv.hostEnv()) }
                 .start()
-            Thread { runCatching { p.inputStream.bufferedReader().forEachLine { } } }.start()
+            Thread { runCatching { p.inputStream.bufferedReader().forEachLine { line -> if (log != null) consoleLine(log, line) } } }.start()
             if (!p.waitFor(seconds, TimeUnit.SECONDS)) { p.destroy(); false } else p.exitValue() == 0
         }.getOrDefault(false)
     }

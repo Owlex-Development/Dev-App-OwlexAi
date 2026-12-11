@@ -1,5 +1,20 @@
 package com.owlex.ai.ui.screens
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.SharedTransitionScope
+import androidx.compose.animation.core.Spring
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.runtime.DisposableEffect
 
@@ -409,7 +424,7 @@ private fun EmptyChat(title: String, hasKey: Boolean, onOpenSettings: () -> Unit
  * card: the message on top; under it +, the model pill, the mic and the clay send button.
  * While a reply is written, a black stop button takes the send button's place.
  */
-@OptIn(ExperimentalLayoutApi::class)
+@OptIn(ExperimentalLayoutApi::class, ExperimentalSharedTransitionApi::class)
 @Composable
 private fun Composer(
     value: String,
@@ -506,57 +521,124 @@ private fun Composer(
             .animateContentSize()
             .padding(OwlexSpace.xs)
     ) {
-        if (expanded) {
-            if (attachments.isNotEmpty()) {
-                Row(
-                    Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(start = OwlexSpace.xs, end = OwlexSpace.xs, top = OwlexSpace.xs),
-                    horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
-                ) {
-                    attachments.forEach { a ->
-                        AttachmentTile(a, 76.dp, onRemove = { onRemove(a) })
+        // The model's icon sits in the capsule; once it opens, the icon glides to the model's
+        // place under the message and opens into a pill with the model's name.
+        SharedTransitionLayout {
+            val shared = this
+            AnimatedContent(
+                expanded,
+                transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120)) using null },
+                label = "composer"
+            ) { open ->
+                val modelBounds = with(shared) {
+                    Modifier.sharedBounds(
+                        rememberSharedContentState("model"), this@AnimatedContent,
+                        enter = fadeIn(tween(1)), exit = fadeOut(tween(1)),
+                        boundsTransform = { _, _ -> spring(dampingRatio = 0.78f, stiffness = Spring.StiffnessMediumLow) },
+                        resizeMode = SharedTransitionScope.ResizeMode.RemeasureToBounds
+                    )
+                }
+                if (open) {
+                    Column {
+                        if (attachments.isNotEmpty()) {
+                            Row(
+                                Modifier
+                                    .fillMaxWidth()
+                                    .horizontalScroll(rememberScrollState())
+                                    .padding(start = OwlexSpace.xs, end = OwlexSpace.xs, top = OwlexSpace.xs),
+                                horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)
+                            ) {
+                                attachments.forEach { a ->
+                                    AttachmentTile(a, 76.dp, onRemove = { onRemove(a) })
+                                }
+                            }
+                        }
+                        Box(Modifier.fillMaxWidth().padding(start = OwlexSpace.md, end = OwlexSpace.md, top = OwlexSpace.md, bottom = OwlexSpace.sm).heightIn(min = 26.dp)) {
+                            if (value.isEmpty()) Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            field(Modifier.fillMaxWidth(), value, onValueChange)
+                        }
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Plus()
+                            Spacer(Modifier.width(OwlexSpace.xs))
+                            ModelPill(modelName, onPickModel, Modifier.weight(1f, fill = false).then(modelBounds))
+                            Spacer(Modifier.weight(1f))
+                            Mic()
+                            Spacer(Modifier.width(OwlexSpace.xs))
+                            Action()
+                        }
+                    }
+                } else {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Plus()
+                        Spacer(Modifier.width(OwlexSpace.xs))
+                        Box(
+                            modelBounds
+                                .size(OwlexSize.ComposerAction)
+                                .clip(OwlexRadius.PillShape)
+                                .background(OwlexColors.Fill)
+                                .clickable(onClick = onPickModel)
+                                .semantics { contentDescription = "Models: $modelName" },
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(Iconsax.MagicStar, null, Modifier.size(20.dp), tint = OwlexColors.Icon)
+                        }
+                        Box(
+                            Modifier
+                                .weight(1f)
+                                .clickable(interactionSource = null, indication = null) { expanded = true }
+                                .padding(horizontal = OwlexSpace.sm)
+                        ) {
+                            Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        }
+                        Mic()
+                        Spacer(Modifier.width(OwlexSpace.xs))
+                        Action()
                     }
                 }
             }
-            Box(Modifier.fillMaxWidth().padding(start = OwlexSpace.md, end = OwlexSpace.md, top = OwlexSpace.md, bottom = OwlexSpace.sm).heightIn(min = 26.dp)) {
-                if (value.isEmpty()) Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                field(Modifier.fillMaxWidth(), value, onValueChange)
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Plus()
-                Spacer(Modifier.width(OwlexSpace.xs))
-                Row(
-                    Modifier
-                        .height(OwlexSize.ComposerAction)
-                        .clip(OwlexRadius.PillShape)
-                        .background(OwlexColors.Fill)
-                        .clickable(onClick = onPickModel)
-                        .padding(horizontal = OwlexSpace.md),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(modelName, style = OwlexType.Bar, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Spacer(Modifier.weight(1f))
-                Mic()
-                Spacer(Modifier.width(OwlexSpace.xs))
-                Action()
-            }
-        } else {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Plus()
-                Box(
-                    Modifier
-                        .weight(1f)
-                        .clickable(interactionSource = null, indication = null) { expanded = true }
-                        .padding(horizontal = OwlexSpace.sm)
-                ) {
-                    Text(placeholder, style = OwlexType.Bar, color = OwlexColors.TextPlaceholder, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                Mic()
-                Spacer(Modifier.width(OwlexSpace.xs))
-                Action()
+        }
+    }
+}
+
+/**
+ * The model's pill in the open composer: its icon, then its name, which unrolls from the
+ * icon with a little spring and fades in; a new model's name slides in over the old one.
+ */
+@Composable
+private fun ModelPill(modelName: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    var shown by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        kotlinx.coroutines.delay(140)
+        shown = true
+    }
+    Row(
+        modifier
+            .height(OwlexSize.ComposerAction)
+            .clip(OwlexRadius.PillShape)
+            .background(OwlexColors.Fill)
+            .clickable(onClick = onClick)
+            .padding(start = 13.dp, end = if (shown) OwlexSpace.md else 13.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Iconsax.MagicStar, null, Modifier.size(18.dp), tint = OwlexColors.Icon)
+        AnimatedVisibility(
+            shown,
+            enter = expandHorizontally(spring(dampingRatio = 0.72f, stiffness = Spring.StiffnessLow), expandFrom = Alignment.Start) +
+                fadeIn(tween(320, delayMillis = 80)) +
+                slideInHorizontally(spring(dampingRatio = 0.8f, stiffness = Spring.StiffnessLow)) { -it / 3 },
+            exit = fadeOut(tween(80))
+        ) {
+            AnimatedContent(
+                modelName,
+                transitionSpec = {
+                    (slideInVertically(spring(dampingRatio = 0.8f)) { it } + fadeIn()) togetherWith (slideOutVertically { -it } + fadeOut())
+                },
+                label = "model name"
+            ) { name ->
+                Text(
+                    name, Modifier.padding(start = 8.dp),
+                    style = OwlexType.Bar, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
             }
         }
     }

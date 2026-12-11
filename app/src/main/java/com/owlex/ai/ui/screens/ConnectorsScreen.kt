@@ -48,6 +48,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.luminance
@@ -62,6 +63,7 @@ import com.owlex.ai.mcp.McpCatalog
 import com.owlex.ai.mcp.McpServer
 import com.owlex.ai.projects.Projects
 import com.owlex.ai.ui.components.GroupCard
+import com.owlex.ai.ui.components.edgeFade
 import com.owlex.ai.ui.components.RowDivider
 import com.owlex.ai.ui.components.ScreenTopBar
 import com.owlex.ai.ui.components.SectionLabel
@@ -225,7 +227,8 @@ fun ConnectorsScreen(onBack: () -> Unit) {
             used.forEach { c -> CategoryChip(c.label, category == c.name) { category = if (category == c.name) null else c.name } }
         }
         Column(
-            Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = OwlexSpace.lg).padding(bottom = OwlexSpace.xxl)
+            Modifier.fillMaxSize().edgeFade().verticalScroll(rememberScrollState()).padding(horizontal = OwlexSpace.lg)
+                .padding(top = OwlexSize.EdgeFade / 2, bottom = OwlexSpace.xxl + OwlexSize.EdgeFade)
         ) {
             if (mine.isNotEmpty()) {
                 Spacer(Modifier.height(OwlexSpace.md))
@@ -527,6 +530,8 @@ private fun ConnectorSheet(id: String, onDismiss: () -> Unit) {
                     Text("Check", Modifier.clip(RoundedCornerShape(8.dp)).clickable { Mcp.check(server.id) }.padding(6.dp), style = OwlexType.Hint, color = Color(0xFF2659A8))
                 }
             }
+            // What installing and starting it printed: read-only, like a terminal.
+            if (server.local) InstallConsole(server.id, status is Mcp.Status.Connecting)
             // Where it is on.
             Spacer(Modifier.height(OwlexSpace.lg))
             SectionLabel("Where it works")
@@ -615,6 +620,57 @@ private fun ConnectorSheet(id: String, onDismiss: () -> Unit) {
             },
             dismissButton = { TextButton(onClick = { removing = false }) { Text("Cancel", style = OwlexType.Body, color = OwlexColors.TextSecondary) } }
         )
+    }
+}
+
+/**
+ * The commands a local connector's install ran and what they printed, as they come. Only to
+ * read: nothing can be typed here. Open by itself while it installs.
+ */
+@Composable
+private fun InstallConsole(id: String, installing: Boolean) {
+    val all by Mcp.console.collectAsState()
+    val text = all[id]?.trimEnd().orEmpty()
+    var open by rememberSaveable(id) { mutableStateOf(false) }
+    val shown = open || installing
+    if (text.isEmpty() && !installing) return
+    Spacer(Modifier.height(OwlexSpace.sm))
+    Row(
+        Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).clickable(enabled = !installing) { open = !open }.padding(vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(Iconsax.Terminal, null, Modifier.size(16.dp), tint = OwlexColors.TextTertiary)
+        Spacer(Modifier.width(OwlexSpace.xs))
+        Text(if (installing) "Installing · live" else "Install log", Modifier.weight(1f), style = OwlexType.Hint, color = OwlexColors.TextSecondary)
+        Text("Read only", style = OwlexType.Hint, color = OwlexColors.TextHint)
+        if (!installing) {
+            Spacer(Modifier.width(4.dp))
+            Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(if (shown) 0f else -90f), tint = OwlexColors.TextTertiary)
+        }
+    }
+    if (shown) {
+        val scroll = rememberScrollState()
+        // Follows the newest line.
+        androidx.compose.runtime.LaunchedEffect(text.length) { scroll.scrollTo(scroll.maxValue) }
+        val shape = RoundedCornerShape(12.dp)
+        androidx.compose.runtime.CompositionLocalProvider(androidx.compose.ui.platform.LocalLayoutDirection provides androidx.compose.ui.unit.LayoutDirection.Ltr) {
+            Box(
+                Modifier.fillMaxWidth().height(220.dp).clip(shape).background(Color(0xFF141414))
+                    .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+            ) {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        text.ifEmpty { "Waiting for output…" },
+                        Modifier.fillMaxSize().verticalScroll(scroll).padding(horizontal = OwlexSpace.md, vertical = 10.dp),
+                        style = MonoStyle.copy(fontSize = 11.sp, lineHeight = 15.sp),
+                        color = Color(0xFFD6D6D6)
+                    )
+                }
+                if (installing) CircularProgressIndicator(
+                    Modifier.align(Alignment.TopEnd).padding(8.dp).size(12.dp), strokeWidth = 1.5.dp, color = Color(0xFF9A9A9A)
+                )
+            }
+        }
     }
 }
 

@@ -2,6 +2,8 @@ package com.owlex.ai.ui.screens
 
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.TextButton
@@ -307,6 +309,67 @@ private fun ThemeRow(
     }
 }
 
+/** Tries every model once and removes the ones that do not work, showing each result. */
+@Composable
+private fun TestModelsDialog(onDismiss: () -> Unit) {
+    val results = remember { androidx.compose.runtime.mutableStateListOf<Gemini.Tried>() }
+    var current by remember { mutableStateOf<String?>(null) }
+    var progress by remember { mutableStateOf(0f) }
+    var done by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        Gemini.testModels(
+            onModel = { i, total, name -> current = name; progress = i / total.toFloat() },
+            onResult = { results += it }
+        )
+        current = null
+        progress = 1f
+        done = true
+    }
+    AlertDialog(
+        onDismissRequest = { if (done) onDismiss() },
+        containerColor = OwlexColors.Surface,
+        title = { Text("Test the models", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary) },
+        text = {
+            Column {
+                androidx.compose.material3.LinearProgressIndicator(
+                    progress = { progress }, Modifier.fillMaxWidth(),
+                    color = OwlexColors.Primary, trackColor = OwlexColors.Fill
+                )
+                Spacer(Modifier.height(OwlexSpace.sm))
+                Text(
+                    current?.let { "Trying $it…" } ?: run {
+                        val removed = results.count { !it.kept }
+                        "${results.count { it.works }} work · " + if (removed == 0) "none removed" else "$removed removed"
+                    },
+                    style = OwlexType.Hint, color = OwlexColors.TextSecondary
+                )
+                Spacer(Modifier.height(OwlexSpace.sm))
+                Column(Modifier.heightIn(max = 340.dp).verticalScroll(rememberScrollState())) {
+                    results.forEach { r ->
+                        Row(Modifier.fillMaxWidth().padding(vertical = 5.dp), verticalAlignment = Alignment.Top) {
+                            Box(
+                                Modifier.padding(top = 5.dp).size(8.dp).clip(androidx.compose.foundation.shape.CircleShape).background(
+                                    when { r.works -> androidx.compose.ui.graphics.Color(0xFF34A853); !r.kept -> OwlexColors.Error; else -> androidx.compose.ui.graphics.Color(0xFFF2A600) }
+                                )
+                            )
+                            Spacer(Modifier.width(OwlexSpace.sm))
+                            Column {
+                                Text(r.model.name, style = OwlexType.Label, color = OwlexColors.TextPrimary)
+                                Text(r.note, style = OwlexType.Hint, color = OwlexColors.TextTertiary, maxLines = 2)
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(enabled = done, onClick = onDismiss) {
+                Text(if (done) "Done" else "Testing…", style = OwlexType.CardTitle, color = if (done) OwlexColors.TextPrimary else OwlexColors.TextPlaceholder)
+            }
+        }
+    )
+}
+
 /**
  * The user's Google AI key: with it, Google's free Gemini models join the model picker,
  * and programs in projects can use it as GEMINI_API_KEY.
@@ -318,9 +381,13 @@ private fun GoogleAiGroup() {
     val models by Gemini.models.collectAsState()
     var hasKey by remember { mutableStateOf(Gemini.key() != null) }
     var editing by remember { mutableStateOf(false) }
+    var testing by remember { mutableStateOf(false) }
+    if (testing) TestModelsDialog { testing = false }
     Group {
         if (hasKey) {
             ActionRow(Iconsax.Global, "Connected", "${models.size} free Google models in the model picker · tap to change the key") { editing = true }
+            Divider()
+            ActionRow(Iconsax.Cpu, "Test the models", "Tries each model once and removes the ones that do not work") { testing = true }
             Divider()
             val hidden = remember(models) { Gemini.hiddenCount() }
             if (hidden > 0) {
