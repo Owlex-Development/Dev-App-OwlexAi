@@ -229,8 +229,12 @@ class ChatController(
             when {
                 it.tool && it.tasks != null -> Turn("user", it.text)
                 it.tool && it.questions != null -> Turn("user", "The user's answers to your questions:\n" + it.text)
-                it.tool && it.mcpTool != null -> Turn("user", "Result of the tool ${it.mcpTool}:\n" + it.text)
-                it.tool -> Turn("user", "Output of your command:\n" + it.text)
+                // What Owly called is said with its result: its own call is not shown back to it (it would
+                // copy it as text), and without it the model forgot it had already done the step and did it again.
+                it.tool && it.mcpTool != null -> Turn("user", "You called the tool ${it.mcpTool}" +
+                    (it.command?.let { c -> " with " + shortArgs(c) } ?: "") + ". Its result (already done, do not repeat it):\n" + it.text)
+                it.tool -> Turn("user", "You ran this command" + (it.command?.let { c -> ":\n" + c.take(300) + (if (c.length > 300) "…" else "") } ?: "") +
+                    "\nIts output (already done, do not repeat it):\n" + it.text)
                 it.fromUser && it.voice -> Turn("user", it.text)
                 it.fromUser -> {
                     val names = it.attachments.joinToString { a -> a.name }
@@ -577,6 +581,14 @@ class ChatController(
     private val deniedNow = mutableSetOf<String>()
     private var doneNow = 0
     private var refusedNow = 0
+
+    /** A tool call's arguments, shortened: long values (a whole file's content) are cut. */
+    private fun shortArgs(json: String): String = runCatching {
+        val o = JSONObject(json)
+        val out = JSONObject()
+        o.keys().forEach { k -> val v = o.get(k); out.put(k, if (v is String && v.length > 80) v.take(80) + "… (${v.length} chars)" else v) }
+        out.toString().take(400)
+    }.getOrDefault(json.take(200))
 
     /** Tells Owly which connectors are still starting (their tools come once they are up). */
     private fun startingNote(names: List<String>): String = if (names.isEmpty()) "" else
