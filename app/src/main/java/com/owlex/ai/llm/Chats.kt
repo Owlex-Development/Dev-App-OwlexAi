@@ -324,7 +324,7 @@ class ChatController(
                         scope.launch { update(replyId) { if (it.streaming) it.copy(status = line) else it } }
                         Unit
                     }
-                    var used = model
+                    var used: Gemini.Model = model
                     val stats = try {
                         try {
                             Gemini.generate(model.id, history(model.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)

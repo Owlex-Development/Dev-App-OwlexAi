@@ -969,7 +969,6 @@ private fun ConnectorStep(step: ChatMessage) {
  */
 @Composable
 private fun PermissionCard(step: ChatMessage, onAnswer: (Long, com.owlex.ai.llm.ChatController.Answer) -> Unit) {
-    val A = com.owlex.ai.llm.ChatController.Answer
     val tool = step.mcpTool
     val action = remember(step.command) { if (tool == null) actionOf(step.command.orEmpty()) else null }
     val (title, always) = when {
@@ -1009,11 +1008,11 @@ private fun PermissionCard(step: ChatMessage, onAnswer: (Long, com.owlex.ai.llm.
             }
         }
         Spacer(Modifier.height(OwlexSpace.sm))
-        PermissionButton("Allow once", primary = true) { onAnswer(step.id, A.Once) }
+        PermissionButton("Allow once", primary = true) { onAnswer(step.id, com.owlex.ai.llm.ChatController.Answer.Once) }
         Spacer(Modifier.height(6.dp))
-        PermissionButton(always, primary = false) { onAnswer(step.id, A.Always) }
+        PermissionButton(always, primary = false) { onAnswer(step.id, com.owlex.ai.llm.ChatController.Answer.Always) }
         Spacer(Modifier.height(6.dp))
-        PermissionButton("Deny", primary = false, danger = true) { onAnswer(step.id, A.Deny) }
+        PermissionButton("Deny", primary = false, danger = true) { onAnswer(step.id, com.owlex.ai.llm.ChatController.Answer.Deny) }
     }
 }
 
