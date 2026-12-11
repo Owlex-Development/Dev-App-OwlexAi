@@ -315,6 +315,8 @@ class ChatController(
             busy = true
             try {
                 var tools: List<Mcp.Offered> = emptyList()
+                // Task-list updates in a row with nothing else done: some models only send the list again and again.
+                var listOnly = 0
                 // The model may run Linux commands: write, run what it asked, write again.
                 for (step in 0 until MAX_COMMANDS + 1) {
                     val linux = linux()
@@ -413,9 +415,15 @@ class ChatController(
                     AppLog.i("Chat", "$name · Owly (${used.id}): $shown")
                     if (tasksCall) {
                         val args = runCatching { JSONObject(block!!.groupValues[1].trim()) }.getOrNull() ?: JSONObject()
-                        updateTasks(args.optJSONObject("arguments") ?: args)
+                        val changed = updateTasks(args.optJSONObject("arguments") ?: args, listOnly)
+                        listOnly = if (changed) listOnly.coerceAtMost(1) + 1 else listOnly + 1
+                        if (listOnly >= 4) {
+                            AppLog.w(TAG, "$name: only task-list updates $listOnly times in a row; stopping")
+                            break
+                        }
                         continue
                     }
+                    listOnly = 0
                     if (block != null && block === question) {
                         askUser(runCatching { JSONObject(question.groupValues[1].trim()) }.getOrNull() ?: JSONObject())
                         continue
@@ -565,8 +573,11 @@ class ChatController(
             "{\"title\": \"Run the server\", \"status\": \"pending\"}]}. Status is pending, in_progress, done or failed; one task " +
             "in_progress at a time; update it as each step starts and ends. Not for a simple answer."
 
-    /** Keeps Owly's new task list ([args]: {"tasks": [...]}), shown above the input. */
-    private fun updateTasks(args: JSONObject) {
+    /**
+     * Keeps Owly's new task list ([args]: {"tasks": [...]}), shown above the input. False when it is the
+     * same list as before (or empty): then Owly is told plainly to do the work, not send the list again.
+     */
+    private fun updateTasks(args: JSONObject, inARow: Int): Boolean {
         val list = args.optJSONArray("tasks") ?: JSONArray()
         val clean = JSONArray()
         for (i in 0 until minOf(list.length(), 30)) {
@@ -577,11 +588,25 @@ class ChatController(
             clean.put(JSONObject().put("title", title.take(120)).put("status", status))
         }
         val done = (0 until clean.length()).count { clean.getJSONObject(it).getString("status") == "done" }
-        AppLog.i(TAG, "$name: tasks $done/${clean.length()} done")
+        val before = JSONArray().apply { currentTasks.forEach { (t, st) -> put(JSONObject().put("title", t).put("status", st)) } }
+        val same = clean.length() == 0 || before.toString() == clean.toString()
+        AppLog.i(TAG, "$name: tasks $done/${clean.length()} done${if (same) " (unchanged)" else ""}")
+        val now = (0 until clean.length()).firstOrNull { clean.getJSONObject(it).getString("status") == "in_progress" }
+            ?.let { clean.getJSONObject(it).getString("title") }
+            ?: (0 until clean.length()).firstOrNull { clean.getJSONObject(it).getString("status") == "pending" }
+                ?.let { clean.getJSONObject(it).getString("title") }
+        val next = if (now != null) "Now do \"$now\" itself: run a command or call a tool for it." else "Now give the user your answer."
+        val text = when {
+            clean.length() == 0 -> "The task list you sent was empty, so nothing changed. $next"
+            same -> "The task list did not change and is already shown to the user. Do not send it again until a task's status changes. $next" +
+                if (inARow >= 2) " This is the last time: if you only send the list again, the work stops." else ""
+            else -> "Task list updated ($done of ${clean.length()} done) and shown to the user. $next"
+        }
         messages += ChatMessage(
             System.nanoTime(), fromUser = false, tool = true,
-            text = "Task list updated ($done of ${clean.length()} done). Go on with the work.", tasks = clean.toString()
+            text = text, tasks = if (clean.length() == 0) before.toString() else clean.toString()
         )
+        return !same
     }
 
     private val answering = mutableMapOf<Long, CompletableDeferred<String?>>()
