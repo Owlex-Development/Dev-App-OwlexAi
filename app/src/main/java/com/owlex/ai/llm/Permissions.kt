@@ -62,5 +62,14 @@ object Permissions {
         _version.value++
     }
 
+    /** May Owly suggest adding connectors that need no key (asking the user each time)? On by default. */
+    fun suggestsConnectors(scope: String): Boolean = prefs.getBoolean("$scope|suggest", true)
+
+    fun setSuggestsConnectors(scope: String, on: Boolean) {
+        prefs.edit().putBoolean("$scope|suggest", on).apply()
+        AppLog.i(TAG, "$scope: connector suggestions ${if (on) "on" else "off"}")
+        _version.value++
+    }
+
     private const val TAG = "Permissions"
 }

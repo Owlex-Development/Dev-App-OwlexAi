@@ -236,7 +236,7 @@ fun AddContextSheet(
                     }
                 }
             }
-            permissionsScope?.let { PermissionsGroup(it) }
+            permissionsScope?.let { PermissionsGroup(it); SuggestConnectorsGroup(it) }
         }
     }
 }

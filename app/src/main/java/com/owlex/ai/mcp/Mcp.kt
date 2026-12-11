@@ -161,6 +161,16 @@ object Mcp {
         save()
     }
 
+    /**
+     * Adds the catalog's [entry] (one that needs no key) and turns it on in [scope]; if it
+     * was added already, it is only turned on there.
+     */
+    fun addFromCatalog(entry: McpCatalog.Entry, scope: String) {
+        val had = byId(entry.id)
+        if (had != null) setEnabled(entry.id, scope, true)
+        else add(McpServer(entry.id, entry.name, entry.brand, entry.url, entry.command, entry.runtime, emptyMap(), setOf(scope)))
+    }
+
     fun byId(id: String): McpServer? = _servers.value.firstOrNull { it.id == id }
 
     fun enabledFor(scope: String): List<McpServer> = _servers.value.filter { scope in it.enabledIn }

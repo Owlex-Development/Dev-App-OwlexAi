@@ -437,6 +437,7 @@ private fun summary(tools: List<ChatMessage>): String {
 private fun liveLabel(step: ChatMessage): String = when {
     step.permission == "ask" -> "Waiting for your permission"
     step.questions != null -> "Waiting for your answers"
+    step.tool && step.mcpTool?.endsWith(".add_connector") == true -> step.status ?: "Adding ${connectorName(step.mcpTool)}"
     step.tool && step.mcpTool != null -> "Using ${connectorName(step.mcpTool)}"
     step.tool -> when (val a = actionOf(step.command.orEmpty())) {
         is Action.WriteFile -> "Writing ${a.path.substringAfterLast('/')}"
@@ -986,6 +987,7 @@ private fun ConnectorStep(step: ChatMessage) {
  */
 @Composable
 private fun PermissionCard(step: ChatMessage, onAnswer: (Long, com.owlex.ai.llm.ChatController.Answer) -> Unit) {
+    step.install?.let { id -> com.owlex.ai.mcp.McpCatalog.byId(id) }?.let { entry -> InstallCard(step, entry, onAnswer); return }
     val tool = step.mcpTool
     val action = remember(step.command) { if (tool == null) actionOf(step.command.orEmpty()) else null }
     val (title, always) = when {
@@ -1030,6 +1032,35 @@ private fun PermissionCard(step: ChatMessage, onAnswer: (Long, com.owlex.ai.llm.
         PermissionButton(always, primary = false) { onAnswer(step.id, com.owlex.ai.llm.ChatController.Answer.Always) }
         Spacer(Modifier.height(6.dp))
         PermissionButton("Deny", primary = false, danger = true) { onAnswer(step.id, com.owlex.ai.llm.ChatController.Answer.Deny) }
+    }
+}
+
+/** Owly asks to add a connector that needs no key: what it is, why, and Add or Not now. */
+@Composable
+private fun InstallCard(step: ChatMessage, entry: com.owlex.ai.mcp.McpCatalog.Entry, onAnswer: (Long, com.owlex.ai.llm.ChatController.Answer) -> Unit) {
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(OwlexColors.Surface).border(OwlexSize.Hairline, OwlexColors.Border, shape).padding(OwlexSpace.md)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            BrandTile(entry.brand, 36.dp, entry.name)
+            Spacer(Modifier.width(OwlexSpace.sm))
+            Column(Modifier.weight(1f)) {
+                Text("Add the ${entry.name} connector?", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+                Text(
+                    entry.category.label + (if (entry.local) " · runs in Linux" else "") + " · no key needed",
+                    style = OwlexType.Hint, color = OwlexColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+            }
+        }
+        step.command?.takeIf { it.isNotBlank() }?.let { reason ->
+            Text(reason, Modifier.padding(top = OwlexSpace.sm), style = OwlexType.Body, color = OwlexColors.TextPrimary)
+        }
+        Text(entry.description, Modifier.padding(top = 6.dp), style = OwlexType.Hint, color = OwlexColors.TextSecondary)
+        Spacer(Modifier.height(OwlexSpace.sm))
+        PermissionButton("Add ${entry.name}", primary = true) { onAnswer(step.id, com.owlex.ai.llm.ChatController.Answer.Once) }
+        Spacer(Modifier.height(6.dp))
+        PermissionButton("Not now", primary = false) { onAnswer(step.id, com.owlex.ai.llm.ChatController.Answer.Deny) }
     }
 }
 

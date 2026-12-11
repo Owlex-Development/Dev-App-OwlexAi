@@ -8,6 +8,7 @@ import com.owlex.ai.AppLog
 import java.io.File
 import com.owlex.ai.linux.LinuxEnv
 import com.owlex.ai.mcp.Mcp
+import com.owlex.ai.mcp.McpCatalog
 import com.owlex.ai.mcp.McpResult
 import org.json.JSONArray
 import org.json.JSONObject
@@ -54,7 +55,9 @@ data class ChatMessage(
     /** For Owly's questions to the user: a JSON list of {question, options, multiple}; the answers are in [text]. */
     val questions: String? = null,
     /** Owly's task list at this point: a JSON list of {title, status}; not shown as a step. */
-    val tasks: String? = null
+    val tasks: String? = null,
+    /** For Owly's suggestion to add a connector: the catalog id (the step asks the user). */
+    val install: String? = null
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -370,8 +373,9 @@ class ChatController(
                     // After two task-list updates in a row with nothing done, the list is put away until
                     // Owly does a step: some models only send the list again and again.
                     val listAllowed = listOnly < 2
-                    val functions = if (native) declarations(tools, withTasks = listAllowed) else null
-                    val prompt = toolsPrompt + questionsPrompt(native) + if (listAllowed) "" else
+                    val canAdd = suggestable()
+                    val functions = if (native) declarations(tools, withTasks = listAllowed).apply { if (canAdd.isNotEmpty()) put(suggestDeclaration(canAdd)) } else null
+                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + if (listAllowed) "" else
                         "\n\nThe task list is already shown and cannot be sent now. Do the task in progress itself: run a command or call a tool for it."
                     // A task-list update does not end the reply: it comes with the step's own call, in one request.
                     val stopWhen = { text: String ->
@@ -472,6 +476,28 @@ class ChatController(
                     if (block != null && block === useTool) {
                         val parsed = runCatching { JSONObject(useTool.groupValues[1].trim()) }.getOrNull()
                         if (parsed?.optString("tool") == ASK_TOOL) askUser(parsed.optJSONObject("arguments") ?: JSONObject())
+                        else if (parsed?.optString("tool") == SUGGEST_TOOL) {
+                            val (stepId, added) = suggestConnector(parsed.optJSONObject("arguments") ?: JSONObject())
+                            if (added != null) {
+                                // Its tools join this answer at once (a first start in Linux can take minutes).
+                                val (found, failed, later) = Mcp.toolsFor(connectorsScope!!, connectorsLinux(), waitMs = 150_000) { line ->
+                                    scope.launch { update(stepId) { if (it.streaming) it.copy(status = line) else it } }
+                                }
+                                tools = found
+                                starting = (starting + later).distinct()
+                                val mine = found.filter { it.server.id == added.id }
+                                val error = failed.firstOrNull { it.startsWith(added.name) }
+                                val text = when {
+                                    mine.isNotEmpty() -> "The user added ${added.name}. Its tools are yours now: ${mine.joinToString { it.fullName }.take(1500)}. Use them for the task."
+                                    error != null -> "${added.name} was added but could not start: $error. Tell the user in one line, and go on without it."
+                                    else -> "${added.name} was added and is still starting; its tools come as soon as it is ready. Go on with the rest meanwhile."
+                                }
+                                if (mine.isNotEmpty()) doneNow++
+                                AppLog.i(TAG, "$name: ${added.name} added by suggestion; ${mine.size} tools")
+                                update(stepId) { it.copy(text = text, streaming = false, status = null, exitCode = if (error != null) 1 else 0, output = text) }
+                                toolsPrompt = Mcp.promptFor(tools, native = nativeCalls && Gemini.canCallFunctions(model.id)) + failedNote + startingNote(starting)
+                            }
+                        }
                         else useConnector(useTool.groupValues[1], tools)
                         continue
                     }
@@ -588,6 +614,79 @@ class ChatController(
 
     /** In the answer being written: tools the user refused, and steps done or refused. */
     private val deniedNow = mutableSetOf<String>()
+    /** Connectors the user said no to in this chat: not suggested again. */
+    private val declinedConnectors = mutableSetOf<String>()
+
+    /**
+     * Connectors Owly may suggest here: from the catalog, needing no key, not on here yet,
+     * and (for a program that runs in Linux) only where there is a Linux. Empty when the
+     * user turned suggestions off or always denies connectors.
+     */
+    private fun suggestable(): List<McpCatalog.Entry> {
+        val scopeKey = connectorsScope ?: return emptyList()
+        if (!Permissions.suggestsConnectors(permissionsScope)) return emptyList()
+        if (Permissions.mode(permissionsScope, Permissions.Kind.Connectors) == Permissions.Mode.Deny) return emptyList()
+        val on = Mcp.enabledFor(scopeKey).map { it.id }.toSet()
+        val hasLinux = connectorsLinux() != null
+        return McpCatalog.entries.filter { it.free && it.id !in on && it.id !in declinedConnectors && (!it.local || hasLinux) }
+    }
+
+    /** The list of connectors Owly may suggest, and when to, for its instructions. */
+    private fun suggestPrompt(list: List<McpCatalog.Entry>, native: Boolean): String = if (list.isEmpty()) "" else
+        "\n\nCONNECTORS YOU CAN ADD. These connectors need no key and are not on here yet. When the user's request " +
+            "needs something one of them does far better than what you have now (live data, a service's API, a browser, " +
+            "documentation of a library, a database…), ask the user to add it: " +
+            (if (native) "call $SUGGEST_TOOL" else "write a fenced block marked mcp with {\"tool\": \"$SUGGEST_TOOL\", \"arguments\": {…}}") +
+            " with its id and one short reason in the user's language. Pick the single most specific one for the task " +
+            "(a service's own connector before a general one; never one whose job your current tools or Linux commands already " +
+            "do well). Suggest it before you start that part of the work, one at a time, and only when it clearly helps; not for " +
+            "small talk or a simple answer. The user is asked; if they say no, go on without it and do not suggest it again. " +
+            "Once it is added its tools are given to you: use them.\n" +
+            list.sortedByDescending { it.pop }.joinToString("\n") { e ->
+                "- ${e.id}: ${e.name} [${e.category.label}${if (e.local) ", runs in Linux" else ""}] ${e.description.take(140)}"
+            }
+
+    /**
+     * Owly asks to add the connector in [args] ({id, reason}): the user is asked on a step of
+     * its own. Returns the step and the entry when the user agreed and it was added.
+     */
+    private suspend fun suggestConnector(args: JSONObject): Pair<Long, McpCatalog.Entry?> {
+        val id = args.optString("id").ifEmpty { args.optString("connector") }.trim()
+        val reason = args.optString("reason").trim()
+        val step = System.nanoTime()
+        val entry = McpCatalog.byId(id) ?: McpCatalog.entries.firstOrNull { it.name.equals(id, true) }
+        val candidates = suggestable()
+        messages += ChatMessage(
+            step, fromUser = false, tool = true, streaming = true, text = "",
+            mcpTool = "${entry?.id ?: id.ifEmpty { "?" }}.add_connector", command = reason.ifEmpty { null }, install = entry?.id
+        )
+        if (entry == null || entry !in candidates) {
+            val why = when {
+                entry == null -> "There is no connector \"$id\" in the list. Use an id from CONNECTORS YOU CAN ADD, or go on without one."
+                entry.id in declinedConnectors -> "The user already said no to ${entry.name}. Go on without it."
+                connectorsScope != null && Mcp.enabledFor(connectorsScope).any { it.id == entry.id } -> "${entry.name} is on already: use its tools."
+                else -> "${entry.name} cannot be added here (it needs a key, or a Linux). Go on without it."
+            }
+            update(step) { it.copy(text = why, streaming = false, exitCode = 1, output = why) }
+            return step to null
+        }
+        val reply = CompletableDeferred<Answer>()
+        waiting[step] = reply
+        update(step) { it.copy(permission = "ask") }
+        AppLog.i(TAG, "$name: Owly suggests adding ${entry.name}: $reason")
+        val answer = try { reply.await() } finally { waiting.remove(step) }
+        AppLog.i(TAG, "$name: the user answered $answer to adding ${entry.name}")
+        if (answer == Answer.Deny) {
+            declinedConnectors += entry.id
+            val text = "The user did not want to add ${entry.name}: it was NOT added. Go on without it, and do not suggest it again."
+            update(step) { it.copy(permission = "denied", text = text, streaming = false, exitCode = -2, output = "Not added") }
+            refusedNow++
+            return step to null
+        }
+        Mcp.addFromCatalog(entry, connectorsScope!!)
+        update(step) { it.copy(permission = "allowed", status = "Adding ${entry.name}…") }
+        return step to entry
+    }
     private var doneNow = 0
     private var refusedNow = 0
 
@@ -848,6 +947,17 @@ class ChatController(
                 )
             )
         const val ASK_TOOL = "ask_user"
+        const val SUGGEST_TOOL = "suggest_connector"
+        private fun suggestDeclaration(list: List<McpCatalog.Entry>): JSONObject = JSONObject()
+            .put("name", SUGGEST_TOOL)
+            .put("description", "Ask the user to add a connector (no key needed) whose tools this task needs; see CONNECTORS YOU CAN ADD. The user is asked to agree.")
+            .put(
+                "parametersJsonSchema", JSONObject().put("type", "object").put("required", JSONArray().put("id").put("reason")).put(
+                    "properties", JSONObject()
+                        .put("id", JSONObject().put("type", "string").put("enum", JSONArray().apply { list.forEach { put(it.id) } }))
+                        .put("reason", JSONObject().put("type", "string").put("description", "One short sentence, in the user's language: what it lets you do for this task"))
+                )
+            )
         /** What older versions put in place of a tool block; the model copied it. */
         private val CALLED = Regex("""\[(?:called [^\]\n]{1,80}|asked the user)\]""")
         val ASK_BLOCK = Regex("```ask[ \\t]*\\n([\\s\\S]*?)\\n?```")

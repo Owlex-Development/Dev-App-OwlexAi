@@ -144,3 +144,40 @@ private fun ModeSwitch(mode: Permissions.Mode, onPick: (Permissions.Mode) -> Uni
         }
     }
 }
+
+/** Under the permissions: may Owly suggest adding connectors that need no key? */
+@Composable
+internal fun SuggestConnectorsGroup(scope: String) {
+    val version by Permissions.version.collectAsState()
+    version
+    val on = Permissions.suggestsConnectors(scope)
+    Spacer(Modifier.height(OwlexSpace.md))
+    GroupCard {
+        Row(
+            Modifier.fillMaxWidth().clickable { Permissions.setSuggestsConnectors(scope, !on) }.padding(horizontal = OwlexSpace.md, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Iconsax.Plugin, null, Modifier.size(22.dp), tint = OwlexColors.Icon)
+            Spacer(Modifier.width(OwlexSpace.sm))
+            Column(Modifier.weight(1f)) {
+                Text("Suggest connectors", style = OwlexType.Body, color = OwlexColors.TextPrimary)
+                Text(
+                    "Owly may ask to add a connector that needs no key when a task needs it",
+                    style = OwlexType.Hint, color = OwlexColors.TextTertiary
+                )
+            }
+            Spacer(Modifier.width(OwlexSpace.sm))
+            androidx.compose.material3.Switch(
+                checked = on,
+                onCheckedChange = { Permissions.setSuggestsConnectors(scope, it) },
+                colors = androidx.compose.material3.SwitchDefaults.colors(
+                    checkedThumbColor = OwlexColors.OnPrimary,
+                    checkedTrackColor = OwlexColors.Primary,
+                    uncheckedThumbColor = OwlexColors.IconMuted,
+                    uncheckedTrackColor = OwlexColors.Fill,
+                    uncheckedBorderColor = OwlexColors.Border
+                )
+            )
+        }
+    }
+}
