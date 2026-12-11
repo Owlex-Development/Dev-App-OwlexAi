@@ -9,6 +9,7 @@ import java.io.File
 import com.owlex.ai.linux.LinuxEnv
 import com.owlex.ai.mcp.Mcp
 import com.owlex.ai.mcp.McpResult
+import org.json.JSONArray
 import org.json.JSONObject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -49,7 +50,9 @@ data class ChatMessage(
     /** For a connector's tool Owly used: its full name, "github.search_repositories"; [command] holds the arguments. */
     val mcpTool: String? = null,
     /** For a step that needs the user's OK: "ask" while waiting, then "allowed" or "denied". Not saved while asking. */
-    val permission: String? = null
+    val permission: String? = null,
+    /** For Owly's questions to the user: a JSON list of {question, options, multiple}; the answers are in [text]. */
+    val questions: String? = null
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -210,6 +213,7 @@ class ChatController(
         val inLinux = linux() != null
         val turns = messages.filter { !it.note && !it.streaming }.map {
             when {
+                it.tool && it.questions != null -> Turn("user", "The user's answers to your questions:\n" + it.text)
                 it.tool && it.mcpTool != null -> Turn("user", "Result of the tool ${it.mcpTool}:\n" + it.text)
                 it.tool -> Turn("user", "Output of your command:\n" + it.text)
                 it.fromUser && it.voice -> Turn("user", it.text)
@@ -221,7 +225,10 @@ class ChatController(
                     if (it.id in withFiles) Turn("user", it.text + where, it.attachments)
                     else Turn("user", it.text + (if (names.isNotEmpty()) "\n(Earlier attached: $names)" else "") + where)
                 }
-                else -> Turn("assistant", it.text)
+                // Tool blocks are left out of Owly's own words: the result that follows says what ran.
+                else -> Turn("assistant", MCP_BLOCK.replace(ASK_BLOCK.replace(it.text) { "[asked the user]" }) { m ->
+                    "[called " + (runCatching { JSONObject(m.groupValues[1].trim()).optString("tool") }.getOrNull() ?: "a tool") + "]"
+                }.ifBlank { "…" })
             }
         }
         var size = 0
@@ -308,12 +315,19 @@ class ChatController(
                             }
                             update(replyId) { it.copy(status = null) }
                             tools = found
-                            toolsPrompt = Mcp.promptFor(found) +
+                            toolsPrompt = Mcp.promptFor(found, native = nativeCalls && Gemini.canCallFunctions(model.id)) +
                                 if (failed.isNotEmpty()) "\n(These connectors could not connect now: ${failed.joinToString()}.)" else ""
                         } else toolsPrompt = ""
                     }
                     val latest = AtomicReference("")
-                    val stopWhen = { text: String -> (linux != null && RUN_BLOCK.containsMatchIn(text)) || (tools.isNotEmpty() && MCP_BLOCK.containsMatchIn(text)) }
+                    // Gemini's own function calling for connectors and questions where the model has
+                    // it: no tool block is written as text, which Google's filter sometimes stops.
+                    val native = nativeCalls && Gemini.canCallFunctions(model.id)
+                    val functions = if (native) declarations(tools) else null
+                    val prompt = toolsPrompt + questionsPrompt(native)
+                    val stopWhen = { text: String ->
+                        (linux != null && RUN_BLOCK.containsMatchIn(text)) || MCP_BLOCK.containsMatchIn(text) || ASK_BLOCK.containsMatchIn(text)
+                    }
                     val onText = { text: String ->
                         latest.set(text)
                         // Updates still queued after the reply ended must not undo its final text.
@@ -324,47 +338,69 @@ class ChatController(
                         scope.launch { update(replyId) { if (it.streaming) it.copy(status = line) else it } }
                         Unit
                     }
+                    suspend fun ask(m: Gemini.Model, temperature: Float = Gemini.temperature()): String = try {
+                        Gemini.generate(m.id, history(m.id, prompt), temperature, stopWhen, onText, onWait, functions?.takeIf { native && m.id == model.id })
+                    } catch (e: IllegalStateException) {
+                        // A tool's description Google will not take: once more with tools as text.
+                        if (functions == null || !(e.message.orEmpty().contains("function", true) || e.message.orEmpty().contains("schema", true) ||
+                                e.message.orEmpty().contains("parameter", true) || e.message.orEmpty().contains("Invalid", true))) throw e
+                        AppLog.w(TAG, "$name: Google refused the functions (${e.message}); tools as text from now on")
+                        nativeCalls = false
+                        Gemini.generate(m.id, history(m.id, Mcp.promptFor(tools) + questionsPrompt(false)), temperature, stopWhen, onText, onWait)
+                    }
                     var used: Gemini.Model = model
+                    // With connectors in use, the answer stays with the picked model: another one would
+                    // not know the tools' results the same way, and the user chose this one.
+                    val switchModels = tools.isEmpty()
                     val stats = try {
                         try {
-                            Gemini.generate(model.id, history(model.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                            ask(model)
                         } catch (e: Gemini.Blocked) {
                             // Google's filter sometimes stops a harmless reply at its first word: once more,
-                            // a little differently, then with another model.
+                            // a little differently, then (without connectors) with another model.
                             AppLog.w(TAG, "$name: ${e.message}; asking once more")
                             onText("")
                             try {
-                                Gemini.generate(model.id, history(model.id, toolsPrompt), (Gemini.temperature() + 0.3f).coerceAtMost(1.2f), stopWhen, onText, onWait)
+                                ask(model, (Gemini.temperature() + 0.3f).coerceAtMost(1.2f))
                             } catch (again: Gemini.Blocked) {
+                                if (!switchModels) throw again
                                 AppLog.w(TAG, "$name: blocked again; asking another model")
                                 onText("")
                                 withOther(model, again) { other ->
                                     used = other
-                                    Gemini.generate(other.id, history(other.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                                    Gemini.generate(other.id, history(other.id, prompt), Gemini.temperature(), stopWhen, onText, onWait)
                                 }
                             }
                         }
                     } catch (e: Gemini.Busy) {
+                        if (!switchModels) throw e
                         // Still busy after the retries: this reply goes to another free model.
                         withOther(model, e) { other ->
                             AppLog.w(TAG, "$name: ${model.id} busy, using ${other.id}")
                             used = other
                             onWait("${model.name} is busy, asking ${other.name}…")
-                            Gemini.generate(other.id, history(other.id, toolsPrompt), Gemini.temperature(), stopWhen, onText, onWait)
+                            Gemini.generate(other.id, history(other.id, prompt), Gemini.temperature(), stopWhen, onText, onWait)
                         }
                     }
                     val written = latest.get()
-                    val run = if (linux != null && step < MAX_COMMANDS) RUN_BLOCK.find(written) else null
-                    val useTool = if (tools.isNotEmpty() && step < MAX_COMMANDS) MCP_BLOCK.find(written) else null
+                    val more = step < MAX_COMMANDS
+                    val run = if (linux != null && more) RUN_BLOCK.find(written) else null
+                    val useTool = if (more) MCP_BLOCK.find(written) else null
+                    val question = if (more) ASK_BLOCK.find(written) else null
                     // The first block wins; what follows it is made up.
-                    val toolFirst = useTool != null && (run == null || useTool.range.first < run.range.first)
-                    val command = if (toolFirst) null else run
-                    val block = if (toolFirst) useTool else run
+                    val block = listOfNotNull(run, useTool, question).minByOrNull { it.range.first }
+                    val command = run?.takeIf { it === block }
                     val shown = block?.let { written.substring(0, it.range.last + 1) } ?: written
                     update(replyId) { it.copy(text = shown, streaming = false, stats = "${used.name} · $stats", status = null) }
                     AppLog.i("Chat", "$name · Owly (${used.id}): $shown")
-                    if (toolFirst) {
-                        useConnector(useTool!!.groupValues[1], tools)
+                    if (block != null && block === question) {
+                        askUser(runCatching { JSONObject(question.groupValues[1].trim()) }.getOrNull() ?: JSONObject())
+                        continue
+                    }
+                    if (block != null && block === useTool) {
+                        val parsed = runCatching { JSONObject(useTool.groupValues[1].trim()) }.getOrNull()
+                        if (parsed?.optString("tool") == ASK_TOOL) askUser(parsed.optJSONObject("arguments") ?: JSONObject())
+                        else useConnector(useTool.groupValues[1], tools)
                         continue
                     }
                     if (command == null) break
@@ -437,6 +473,8 @@ class ChatController(
                     }
                     waiting.values.forEach { it.cancel() }
                     waiting.clear()
+                    answering.values.forEach { it.cancel() }
+                    answering.clear()
                     messages.removeAll { !it.fromUser && !it.tool && it.text.isEmpty() }
                     busy = false
                     save()
@@ -460,13 +498,87 @@ class ChatController(
         reply(model)
     }
 
+    /** Off once Google refused this chat's functions: tools are then described as text. */
+    private var nativeCalls = true
+
+    /** The names the functions were given (Gemini allows 64 characters, a few signs), to the tools. */
+    private var declared: Map<String, Mcp.Offered> = emptyMap()
+
+    /** The connectors' tools and ask_user, as Gemini's function declarations. */
+    private fun declarations(tools: List<Mcp.Offered>): JSONArray {
+        val out = JSONArray().put(ASK_DECLARATION)
+        val names = mutableMapOf<String, Mcp.Offered>()
+        tools.forEach { o ->
+            var n = o.fullName.replace(Regex("[^a-zA-Z0-9_.:-]"), "_").let { if (it.first().isLetter() || it.first() == '_') it else "_$it" }.take(64)
+            if (n in names) n = n.take(60) + "_" + names.size
+            names[n] = o
+            val schema = JSONObject(o.tool.schema.toString()).apply {
+                remove("\$schema")
+                if (optString("type").isEmpty()) put("type", "object")
+                if (!has("properties")) put("properties", JSONObject())
+            }
+            out.put(
+                JSONObject().put("name", n)
+                    .put("description", "${o.server.name}: ${o.tool.description}".take(1024))
+                    .put("parametersJsonSchema", schema)
+            )
+        }
+        declared = names
+        return out
+    }
+
+    /** How Owly asks the user: with the function, or with a fenced block where there is none. */
+    private fun questionsPrompt(native: Boolean): String =
+        "\n\nWhen you need the user's choice or details you are missing before going on (which option, what style, " +
+            "which file…), ask them instead of guessing: " + if (native) {
+            "call $ASK_TOOL with one or more questions, each with suggested answers. Then wait for their answers."
+        } else {
+            "write one fenced block marked ask holding JSON, then stop and wait:\n" +
+                "```ask\n{\"questions\": [{\"question\": \"Which framework?\", \"options\": [\"React\", \"Vue\"], \"multiple\": false}]}\n```"
+        } + " Ask only when it really helps; up to 4 questions at a time, 2 to 4 short suggestions each."
+
+    private val answering = mutableMapOf<Long, CompletableDeferred<String?>>()
+
+    /** The user answered the questions of step [id]; null when they skipped them. */
+    fun answerQuestions(id: Long, answers: String?) {
+        answering.remove(id)?.complete(answers)
+    }
+
+    /** Shows Owly's questions ([args]: {"questions": [...]}) as a step, and waits for the answers. */
+    private suspend fun askUser(args: JSONObject) {
+        val list = args.optJSONArray("questions") ?: if (args.has("question")) JSONArray().put(args) else JSONArray()
+        val questions = JSONArray()
+        for (i in 0 until minOf(list.length(), 6)) {
+            val q = list.optJSONObject(i) ?: list.optString(i)?.let { JSONObject().put("question", it) } ?: continue
+            if (q.optString("question").isBlank()) continue
+            questions.put(q)
+        }
+        val id = System.nanoTime()
+        if (questions.length() == 0) {
+            messages += ChatMessage(id, fromUser = false, tool = true, text = "Your questions could not be read. Write them as {\"questions\": [{\"question\": \"…\", \"options\": [\"…\"]}]}.", questions = "[]", exitCode = 1)
+            return
+        }
+        messages += ChatMessage(id, fromUser = false, tool = true, streaming = true, text = "", questions = questions.toString())
+        AppLog.i(TAG, "$name: Owly asks ${questions.length()} question(s)")
+        val reply = CompletableDeferred<String?>()
+        answering[id] = reply
+        val answers = try { reply.await() } finally { answering.remove(id) }
+        AppLog.i("Chat", "$name · user answered: ${answers ?: "skipped"}")
+        update(id) {
+            it.copy(
+                text = answers ?: "The user skipped your questions. Go on with your best judgment and say what you assumed.",
+                streaming = false, exitCode = if (answers == null) 1 else 0
+            )
+        }
+    }
+
     /** Runs the connector tool Owly asked for in [json], as a step of its own; its result goes back to Owly. */
     private suspend fun useConnector(json: String, tools: List<Mcp.Offered>) {
         val id = System.nanoTime()
         val parsed = runCatching { JSONObject(json.trim()) }.getOrNull()
         val name = parsed?.optString("tool")?.ifEmpty { parsed.optString("name") }.orEmpty()
         val arguments = parsed?.optJSONObject("arguments") ?: parsed?.optJSONObject("args") ?: JSONObject()
-        val offered = Mcp.find(tools, name)
+        val offered = declared[name] ?: Mcp.find(tools, name)
         messages += ChatMessage(
             id, fromUser = false, tool = true, streaming = true, text = "",
             mcpTool = offered?.fullName ?: name.ifEmpty { "?" }, command = arguments.toString(2)
@@ -559,6 +671,29 @@ class ChatController(
         /** A command for Linux: a fenced block marked run. */
         /** A command that writes a file: here-documents, echo or printf into a file, sed -i. */
         private val EDIT = Regex("""^\s*(?:(?:cat|tee)\s*>>?\s*[^\s<>|;&]+\s*<<|(?:echo|printf)\s[\s\S]*>>?\s*[^\s<>|;&]+\s*$|sed\s+-i)""")
+        const val ASK_TOOL = "ask_user"
+        val ASK_BLOCK = Regex("```ask[ \\t]*\\n([\\s\\S]*?)\\n?```")
+        private val ASK_DECLARATION: JSONObject get() = JSONObject()
+            .put("name", ASK_TOOL)
+            .put(
+                "description",
+                "Ask the user one or more questions when you need their choice or details you do not have. " +
+                    "Give each question 2 to 4 short suggested answers; the user picks one (several when multiple is true) or writes their own."
+            )
+            .put(
+                "parametersJsonSchema", JSONObject().put("type", "object").put("required", JSONArray().put("questions")).put(
+                    "properties", JSONObject().put(
+                        "questions", JSONObject().put("type", "array").put(
+                            "items", JSONObject().put("type", "object").put("required", JSONArray().put("question")).put(
+                                "properties", JSONObject()
+                                    .put("question", JSONObject().put("type", "string"))
+                                    .put("options", JSONObject().put("type", "array").put("items", JSONObject().put("type", "string")))
+                                    .put("multiple", JSONObject().put("type", "boolean").put("description", "The user may pick several"))
+                            )
+                        )
+                    )
+                )
+            )
         val RUN_BLOCK = Regex("```run[ \\t]*\\n([\\s\\S]*?)\\n?```")
         /** A connector tool to use: a fenced block marked mcp with JSON. */
         val MCP_BLOCK = Regex("```mcp[ \\t]*\\n([\\s\\S]*?)\\n?```")

@@ -122,6 +122,9 @@ object Gemini {
         runCatching { refresh() }
     }
 
+    /** Gemini's own function calling: not for Gemma and the speech models. */
+    fun canCallFunctions(modelId: String): Boolean = !modelId.startsWith("gemma") && "transcribe" !in modelId
+
     /** How one model did when tried: [kept] false when it was removed from the list. */
     data class Tried(val model: Model, val works: Boolean, val kept: Boolean, val note: String)
 
@@ -141,6 +144,7 @@ object Gemini {
                 .put("generationConfig", JSONObject().put("maxOutputTokens", 16))
             val tried = try {
                 val c = open("models/${m.id}:generateContent", key, body.toString())
+                c.readTimeout = 40_000
                 val code = c.responseCode
                 if (code == 200) {
                     c.disconnect()
@@ -150,13 +154,22 @@ object Gemini {
                     c.disconnect()
                     val text = problem.message.orEmpty()
                     // Not served here at all: gone, unknown, or not a model to chat with.
-                    val useless = problem is Gone || code == 404 ||
+                    val useless = problem is Gone || code == 404 || problem is Busy ||
                         (code == 400 && (text.contains("not supported", true) || text.contains("not found", true)))
                     if (useless && _models.value.any { it.id == m.id }) hide(m.id)
                     val kept = _models.value.any { it.id == m.id }
-                    Tried(m, works = false, kept = kept, note = if (kept) text.take(140) else "Removed: ${if (code == 429) "no free use" else "Google does not offer it to this key"}")
+                    Tried(m, works = false, kept = kept, note = if (kept) text.take(140) else "Removed: " + when {
+                        code == 429 -> "no free use"
+                        problem is Busy -> "busy, did not answer"
+                        else -> "Google does not offer it to this key"
+                    })
                 }
+            } catch (e: java.net.SocketTimeoutException) {
+                // No answer in time: as useless as a busy one.
+                if (_models.value.any { it.id == m.id }) hide(m.id)
+                Tried(m, works = false, kept = false, note = "Removed: did not answer in time")
             } catch (e: java.io.IOException) {
+                // The phone's connection, not the model: kept.
                 Tried(m, works = false, kept = true, note = "Could not reach Google")
             }
             AppLog.i(TAG, "Test ${m.id}: ${if (tried.works) "works" else tried.note}")
@@ -296,7 +309,12 @@ object Gemini {
         stopWhen: (String) -> Boolean,
         onText: (String) -> Unit,
         /** A line about waiting for Google (busy, trying again), or null once it answers. */
-        onWait: (String?) -> Unit = {}
+        onWait: (String?) -> Unit = {},
+        /**
+         * Functions the model may call (Gemini's own function calling). A call comes back in
+         * the text as a fenced block, ```mcp {"tool": name, "arguments": {…}}```, as if written.
+         */
+        functions: JSONArray? = null
     ): String = withContext(Dispatchers.IO) {
         val key = key() ?: error("Add your Google AI key in Settings first.")
         val body = JSONObject()
@@ -329,6 +347,7 @@ object Gemini {
         flush()
         body.put("contents", contents)
         body.put("generationConfig", JSONObject().put("temperature", temperature.toDouble()).put("maxOutputTokens", 32768))
+        if (functions != null && functions.length() > 0) body.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", functions)))
 
         val started = System.currentTimeMillis()
         val text = StringBuilder()
@@ -396,6 +415,11 @@ object Gemini {
                     for (i in 0 until parts.length()) {
                         val part = parts.getJSONObject(i)
                         if (part.optBoolean("thought")) continue
+                        part.optJSONObject("functionCall")?.let { call ->
+                            val block = JSONObject().put("tool", call.optString("name")).put("arguments", call.optJSONObject("args") ?: JSONObject())
+                            added.append(if (text.isEmpty() && added.isEmpty()) "" else "\n\n").append("```mcp\n").append(block.toString()).append("\n```")
+                            continue
+                        }
                         added.append(part.optString("text"))
                     }
                     // The first words of a continuation may repeat the end of the reply so far.

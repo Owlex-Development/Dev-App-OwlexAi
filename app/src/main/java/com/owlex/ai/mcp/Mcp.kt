@@ -150,7 +150,12 @@ object Mcp {
             connections[key]?.takeIf { it.alive }?.let { return@withLock it }
             connections.remove(key)?.close()
             try {
-                val c = if (server.local) startLocal(server, env ?: throw McpError("Needs a Linux: install one in Linux first"), key, onLine)
+                val c = if (server.local) {
+                    val linux = env ?: throw McpError("Needs a Linux: install one in Linux first")
+                    // One local start at a time in a Linux: npx and uvx share their caches, and two
+                    // downloads at once break each other.
+                    startLocks.getOrPut(linux.key) { Mutex() }.withLock { startLocal(server, linux, key, onLine) }
+                }
                 else {
                     fun say(line: String) { setStatus(key, Status.Connecting(line)); onLine(line) }
                     say("Connecting to ${server.name}…")
@@ -170,6 +175,8 @@ object Mcp {
             }
         }
     }
+
+    private val startLocks = ConcurrentHashMap<String, Mutex>()
 
     private suspend fun startLocal(server: McpServer, env: LinuxEnv.Env, key: String, onLine: (String) -> Unit): McpConnection {
         fun say(line: String) { setStatus(key, Status.Connecting(line)); onLine(line) }
@@ -286,8 +293,14 @@ object Mcp {
     }
 
     /** Tells Owly about [tools]: how to call them and what each needs. */
-    fun promptFor(tools: List<Offered>): String {
+    fun promptFor(tools: List<Offered>, native: Boolean = false): String {
         if (tools.isEmpty()) return ""
+        if (native) {
+            val services = tools.groupBy { it.server.name }.entries.joinToString { (n, t) -> "$n (${t.size} tools)" }
+            return "\n\nConnected services: $services. Their tools are given to you as functions. When the user asks about one " +
+                "of them (their repositories, pages, issues, searches…), call its functions to get the real answer instead of " +
+                "answering from memory or explaining in general. One call at a time; never invent results. The user may refuse a call."
+        }
         val perTool = (14_000 / tools.size).coerceIn(160, 600)
         val list = tools.joinToString("\n") { o ->
             val schema = o.tool.schema

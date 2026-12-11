@@ -10,6 +10,10 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.IntrinsicSize
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.heightIn
@@ -124,7 +128,7 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
         val answer = messages.subList(i, end)
         val isLastAnswer = end == messages.size
         // A step is a command, or a reply that asked for one (its command row comes next).
-        val lastStep = answer.indexOfLast { it.tool || (!it.note && (it.text.contains("```run") || it.text.contains("```mcp"))) }
+        val lastStep = answer.indexOfLast { it.tool || (!it.note && (it.text.contains("```run") || it.text.contains("```mcp") || it.text.contains("```ask"))) }
         if (lastStep >= 0) {
             val steps = answer.subList(0, lastStep + 1).filter { !it.note }
             if (steps.isNotEmpty()) {
@@ -154,7 +158,8 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
 @Composable
 internal fun Conversation(
     messages: List<ChatMessage>, busy: Boolean, onRegenerate: (fromId: Long) -> Unit, onOpenCode: (() -> Unit)? = null,
-    onAnswer: (id: Long, answer: com.owlex.ai.llm.ChatController.Answer) -> Unit = { _, _ -> }
+    onAnswer: (id: Long, answer: com.owlex.ai.llm.ChatController.Answer) -> Unit = { _, _ -> },
+    onAnswerQuestions: (id: Long, answers: String?) -> Unit = { _, _ -> }
 ) {
     val listState = rememberLazyListState()
     val last = messages.lastOrNull()
@@ -208,6 +213,10 @@ internal fun Conversation(
         messages.lastOrNull { it.permission == "ask" }?.let { asking ->
             item(key = "ask-${asking.id}") { PermissionCard(asking, onAnswer) }
         }
+        // Owly's questions, waiting for the user's answers.
+        messages.lastOrNull { it.questions != null && it.streaming }?.let { asking ->
+            item(key = "questions-${asking.id}") { QuestionsCard(asking, onAnswerQuestions) }
+        }
     }
     // Back down to the newest message, once scrolled away from it.
     androidx.compose.animation.AnimatedVisibility(
@@ -231,7 +240,7 @@ internal fun Conversation(
 
 /** A reply as shown: the ```run block it ends with is drawn as a command row instead. */
 private fun shownText(text: String): String {
-    val at = listOf(text.indexOf("```run"), text.indexOf("```mcp")).filter { it >= 0 }.minOrNull() ?: -1
+    val at = listOf(text.indexOf("```run"), text.indexOf("```mcp"), text.indexOf("```ask")).filter { it >= 0 }.minOrNull() ?: -1
     return if (at < 0) text else text.substring(0, at).trimEnd()
 }
 
@@ -402,7 +411,8 @@ private fun actionOf(command: String): Action {
 private fun summary(tools: List<ChatMessage>): String {
     var commands = 0; var files = 0; var folders = 0
     val used = tools.mapNotNull { it.mcpTool }.map(::connectorName).distinct()
-    tools.filter { it.mcpTool == null }.forEach {
+    val asked = tools.filter { it.questions != null }.sumOf { q -> runCatching { org.json.JSONArray(q.questions).length() }.getOrDefault(1) }
+    tools.filter { it.mcpTool == null && it.questions == null }.forEach {
         when (actionOf(it.command.orEmpty())) {
             is Action.WriteFile -> files++
             is Action.MakeDir -> folders++
@@ -415,6 +425,7 @@ private fun summary(tools: List<ChatMessage>): String {
         if (files > 0) add("wrote " + count(files, "a file", "files"))
         if (folders > 0) add("created " + count(folders, "a folder", "folders"))
         if (used.isNotEmpty()) add("used " + used.joinToString(", "))
+        if (asked > 0) add("asked " + count(asked, "a question", "questions"))
     }
     return parts.joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Worked" }
 }
@@ -422,6 +433,7 @@ private fun summary(tools: List<ChatMessage>): String {
 /** One step's line while it happens: "Running `python3 app.py`", "Writing app.py". */
 private fun liveLabel(step: ChatMessage): String = when {
     step.permission == "ask" -> "Waiting for your permission"
+    step.questions != null -> "Waiting for your answers"
     step.tool && step.mcpTool != null -> "Using ${connectorName(step.mcpTool)}"
     step.tool -> when (val a = actionOf(step.command.orEmpty())) {
         is Action.WriteFile -> "Writing ${a.path.substringAfterLast('/')}"
@@ -491,6 +503,7 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
     val brand = step.mcpTool?.let(::brandOf)
     val icon = when {
         brand != null -> brand.icon
+        step.questions != null -> Iconsax.Question
         !step.tool -> Iconsax.MessageText
         else -> when (actionOf(step.command.orEmpty())) {
             is Action.WriteFile -> Iconsax.Document
@@ -524,6 +537,7 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
 @Composable
 private fun ToolStep(step: ChatMessage) {
     if (step.mcpTool != null) { ConnectorStep(step); return }
+    if (step.questions != null) { QuestionsStep(step); return }
     val command = step.command ?: return
     val action = remember(command) { actionOf(command) }
     val running = step.streaming
@@ -1029,5 +1043,177 @@ private fun PermissionButton(label: String, primary: Boolean, danger: Boolean = 
             label, style = OwlexType.CardTitle,
             color = when { primary -> OwlexColors.OnPrimary; danger -> OwlexColors.Error; else -> OwlexColors.TextPrimary }
         )
+    }
+}
+
+
+/** One of Owly's questions: what it asks, its suggestions, and whether several may be picked. */
+private class Question(val text: String, val options: List<String>, val multiple: Boolean)
+
+private fun questionsOf(json: String?): List<Question> = runCatching {
+    val a = org.json.JSONArray(json ?: "[]")
+    (0 until a.length()).mapNotNull { i ->
+        val o = a.optJSONObject(i) ?: return@mapNotNull null
+        val opts = o.optJSONArray("options")?.let { x -> (0 until x.length()).map { x.optString(it) }.filter { it.isNotBlank() } }.orEmpty()
+        Question(o.optString("question"), opts.take(6), o.optBoolean("multiple"))
+    }
+}.getOrDefault(emptyList())
+
+/**
+ * Owly's questions, one page each: its suggestions to tap (one, or several where it allows),
+ * or the user's own words; Back and Next between them, Send at the end, or Skip.
+ */
+@Composable
+private fun QuestionsCard(step: ChatMessage, onAnswer: (Long, String?) -> Unit) {
+    val questions = remember(step.questions) { questionsOf(step.questions) }
+    if (questions.isEmpty()) return
+    var page by rememberSaveable(step.id) { mutableStateOf(0) }
+    val picked = remember(step.id) { androidx.compose.runtime.mutableStateMapOf<Int, Set<String>>() }
+    val own = remember(step.id) { androidx.compose.runtime.mutableStateMapOf<Int, String>() }
+    fun answered(i: Int) = picked[i].orEmpty().isNotEmpty() || own[i].orEmpty().isNotBlank()
+    val q = questions[page]
+    val last = page == questions.lastIndex
+    val shape = RoundedCornerShape(16.dp)
+    Column(
+        Modifier.fillMaxWidth().clip(shape).background(OwlexColors.Surface).border(OwlexSize.Hairline, OwlexColors.Border, shape).padding(OwlexSpace.md)
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(Iconsax.Question, null, Modifier.size(18.dp), tint = OwlexColors.TextTertiary)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                if (questions.size > 1) "Owly asks · ${page + 1} of ${questions.size}" else "Owly asks",
+                Modifier.weight(1f), style = OwlexType.Hint, color = OwlexColors.TextTertiary
+            )
+            if (questions.size > 1) Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                questions.indices.forEach { i ->
+                    Box(
+                        Modifier.size(if (i == page) 16.dp else 6.dp, 6.dp).clip(RoundedCornerShape(50))
+                            .background(if (i == page || answered(i)) OwlexColors.TextPrimary else OwlexColors.Border)
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(OwlexSpace.sm))
+        AnimatedContent(
+            page,
+            transitionSpec = {
+                val forward = targetState > initialState
+                (androidx.compose.animation.slideInHorizontally { if (forward) it / 3 else -it / 3 } + fadeIn()) togetherWith
+                    (androidx.compose.animation.slideOutHorizontally { if (forward) -it / 3 else it / 3 } + fadeOut())
+            },
+            label = "question"
+        ) { at ->
+            val shown = questions[at]
+            Column {
+                Text(shown.text, style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+                if (shown.multiple) Text("Pick any", style = OwlexType.Hint, color = OwlexColors.TextHint)
+                Spacer(Modifier.height(OwlexSpace.sm))
+                shown.options.forEach { option ->
+                    val on = option in picked[at].orEmpty()
+                    val row = RoundedCornerShape(12.dp)
+                    Row(
+                        Modifier.padding(bottom = 6.dp).fillMaxWidth().clip(row)
+                            .background(if (on) OwlexColors.FillSelected else OwlexColors.Fill)
+                            .border(OwlexSize.Hairline, if (on) OwlexColors.TextPrimary else androidx.compose.ui.graphics.Color.Transparent, row)
+                            .clickable {
+                                val now = picked[at].orEmpty()
+                                picked[at] = if (shown.multiple) { if (on) now - option else now + option } else { if (on) emptySet() else setOf(option) }
+                                // One pick answers a single-choice question: on to the next.
+                                if (!shown.multiple && !on && at < questions.lastIndex) page = at + 1
+                            }
+                            .padding(horizontal = OwlexSpace.md, vertical = 11.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Box(
+                            Modifier.size(18.dp).clip(if (shown.multiple) RoundedCornerShape(5.dp) else CircleShape)
+                                .background(if (on) OwlexColors.Primary else OwlexColors.Surface)
+                                .border(1.5.dp, if (on) OwlexColors.Primary else OwlexColors.Border, if (shown.multiple) RoundedCornerShape(5.dp) else CircleShape),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            if (on) Box(Modifier.size(6.dp).clip(CircleShape).background(OwlexColors.OnPrimary))
+                        }
+                        Spacer(Modifier.width(OwlexSpace.sm))
+                        Text(option, style = OwlexType.Body, color = OwlexColors.TextPrimary)
+                    }
+                }
+                // The user's own answer.
+                val box = RoundedCornerShape(12.dp)
+                Box(
+                    Modifier.fillMaxWidth().clip(box).background(OwlexColors.Fill).padding(horizontal = OwlexSpace.md, vertical = 11.dp)
+                ) {
+                    val text = own[at].orEmpty()
+                    if (text.isEmpty()) Text(if (shown.options.isEmpty()) "Your answer" else "Something else…", style = OwlexType.Body, color = OwlexColors.TextPlaceholder)
+                    androidx.compose.foundation.text.BasicTextField(
+                        value = text, onValueChange = { own[at] = it },
+                        textStyle = OwlexType.Body.copy(color = OwlexColors.TextPrimary),
+                        cursorBrush = androidx.compose.ui.graphics.SolidColor(OwlexColors.TextPrimary),
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(OwlexSpace.md))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                "Skip", Modifier.clip(RoundedCornerShape(8.dp)).clickable { onAnswer(step.id, null) }.padding(horizontal = 8.dp, vertical = 8.dp),
+                style = OwlexType.Body, color = OwlexColors.TextSecondary
+            )
+            Spacer(Modifier.weight(1f))
+            if (page > 0) {
+                Text(
+                    "Back", Modifier.clip(RoundedCornerShape(8.dp)).clickable { page-- }.padding(horizontal = 12.dp, vertical = 8.dp),
+                    style = OwlexType.CardTitle, color = OwlexColors.TextPrimary
+                )
+                Spacer(Modifier.width(6.dp))
+            }
+            val ready = if (last) questions.indices.any { answered(it) } else answered(page) || q.options.isEmpty()
+            Box(
+                Modifier.clip(RoundedCornerShape(50)).background(if (ready) OwlexColors.Primary else OwlexColors.Fill)
+                    .clickable(enabled = ready) {
+                        if (!last) page++
+                        else onAnswer(step.id, questions.mapIndexed { i, x ->
+                            val parts = picked[i].orEmpty().toList() + listOfNotNull(own[i]?.trim()?.takeIf { it.isNotEmpty() })
+                            "${i + 1}. ${x.text}\n   Answer: ${parts.joinToString(", ").ifEmpty { "(no answer)" }}"
+                        }.joinToString("\n"))
+                    }
+                    .padding(horizontal = 18.dp, vertical = 9.dp)
+            ) {
+                Text(if (last) "Send" else "Next", style = OwlexType.CardTitle, color = if (ready) OwlexColors.OnPrimary else OwlexColors.TextPlaceholder)
+            }
+        }
+    }
+}
+
+/** Owly's questions in the timeline, with the user's answers once given. */
+@Composable
+private fun QuestionsStep(step: ChatMessage) {
+    val questions = remember(step.questions) { questionsOf(step.questions) }
+    var open by rememberSaveable(step.id) { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth()) {
+        Row(
+            Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !step.streaming) { open = !open }.padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Text(
+                when {
+                    step.streaming -> "Waiting for your answers"
+                    step.exitCode == 1 -> "Asked ${if (questions.size == 1) "a question" else "${questions.size} questions"} · skipped"
+                    else -> "Asked ${if (questions.size == 1) "a question" else "${questions.size} questions"}"
+                },
+                style = OwlexType.Body, color = OwlexColors.TextSecondary
+            )
+            if (!step.streaming) {
+                Spacer(Modifier.width(4.dp))
+                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(if (open) 0f else -90f), tint = OwlexColors.TextTertiary)
+            }
+        }
+        AnimatedVisibility(open && !step.streaming) {
+            val shape = RoundedCornerShape(12.dp)
+            Text(
+                step.text,
+                Modifier.padding(top = OwlexSpace.xs).fillMaxWidth().clip(shape).background(OwlexColors.Fill).padding(OwlexSpace.md),
+                style = OwlexType.Body, color = OwlexColors.TextPrimary
+            )
+        }
     }
 }

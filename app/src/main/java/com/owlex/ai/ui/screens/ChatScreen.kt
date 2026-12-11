@@ -302,7 +302,7 @@ fun ChatScreen(
             when {
                 blocker != null -> blocker()
                 chat == null || chat.messages.isEmpty() -> EmptyChat(emptyTitle, hasKey = model != null, onOpenSettings)
-                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { from -> chat.regenerateFrom(from, model) }, onOpenCode = onOpenCode, onAnswer = chat::answer)
+                else -> Conversation(chat.messages, busy = chat.busy, onRegenerate = { from -> chat.regenerateFrom(from, model) }, onOpenCode = onOpenCode, onAnswer = chat::answer, onAnswerQuestions = chat::answerQuestions)
             }
         }
         if (blocker == null && voiceMode != VoiceMode.Off) {

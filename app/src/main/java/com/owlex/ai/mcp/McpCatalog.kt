@@ -418,7 +418,15 @@ object McpCatalog {
 
     /** Installs [runtime] in a Linux if it is missing (any of the app's distros). */
     fun setupOf(runtime: Runtime): String = when (runtime) {
-        Runtime.Node -> "command -v npx >/dev/null 2>&1 || { " + INSTALL.replace("PKGS", "nodejs npm") + " ; }"
+        // Node.js 20 or newer (many servers need it; older distros ship 18): the distro's own, or
+        // the official build from nodejs.org.
+        Runtime.Node -> "${checkOf(runtime)} || { " + INSTALL.replace("PKGS", "nodejs npm") + " ; } ; " +
+            "${checkOf(runtime)} || { command -v apk >/dev/null 2>&1 && exit 1 ; " +
+            "command -v curl >/dev/null 2>&1 || { " + INSTALL.replace("PKGS", "curl ca-certificates") + " ; } ; " +
+            "a=\$(uname -m); case \$a in aarch64|arm64) a=arm64;; x86_64|amd64) a=x64;; armv7l|armv8l) a=armv7l;; esac; " +
+            "f=\$(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt | grep -o \"node-v[0-9.]*-linux-\$a.tar.gz\" | head -n 1); " +
+            "echo \"Downloading \$f\"; curl -fSL --progress-bar https://nodejs.org/dist/latest-v22.x/\$f | tar -xz -C /usr/local --strip-components=1 && " +
+            "hash -r; node -v ; }"
         Runtime.Uv -> "export PATH=/root/.local/bin:\$PATH; command -v uvx >/dev/null 2>&1 || { " +
             "command -v curl >/dev/null 2>&1 || { " + INSTALL.replace("PKGS", "curl ca-certificates") + " ; }; " +
             "curl -LsSf https://astral.sh/uv/install.sh | sh ; }"
@@ -426,7 +434,7 @@ object McpCatalog {
 
     /** Is [runtime] there? Exits 0 when it is. */
     fun checkOf(runtime: Runtime): String = when (runtime) {
-        Runtime.Node -> "command -v npx >/dev/null 2>&1"
+        Runtime.Node -> "command -v npx >/dev/null 2>&1 && [ \"\$(node -p 'process.versions.node.split(\".\")[0]' 2>/dev/null || echo 0)\" -ge 20 ]"
         Runtime.Uv -> "export PATH=/root/.local/bin:\$PATH; command -v uvx >/dev/null 2>&1"
     }
 
