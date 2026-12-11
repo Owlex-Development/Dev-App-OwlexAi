@@ -108,6 +108,10 @@ fun SettingsScreen(
             GoogleAiGroup()
 
             Spacer(Modifier.height(OwlexSpace.xl))
+            SectionLabel("Floating Owly")
+            FloatingGroup()
+
+            Spacer(Modifier.height(OwlexSpace.xl))
             SectionLabel("Replies")
             Group {
                 ChoiceRow(
@@ -306,6 +310,70 @@ private fun ThemeRow(
         if (mode == selected) {
             Icon(Iconsax.TickCircleBold, "Selected", Modifier.size(22.dp), tint = OwlexColors.Check)
         }
+    }
+}
+
+/** Owly floating over other apps when the user leaves, and keeping on in the background. */
+@Composable
+private fun FloatingGroup() {
+    val context = LocalContext.current
+    val F = com.owlex.ai.background.Floating
+    var on by remember { mutableStateOf(F.enabled(context)) }
+    // Read again when the user comes back from the system's settings.
+    var checks by remember { mutableStateOf(0) }
+    val owner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+    androidx.compose.runtime.DisposableEffect(owner) {
+        val o = androidx.lifecycle.LifecycleEventObserver { _, e -> if (e == androidx.lifecycle.Lifecycle.Event.ON_RESUME) checks++ }
+        owner.lifecycle.addObserver(o)
+        onDispose { owner.lifecycle.removeObserver(o) }
+    }
+    val allowed = remember(checks) { F.bubblesAllowed(context) }
+    val notify = remember(checks) { F.canNotify(context) }
+    Group {
+        Row(
+            Modifier.fillMaxWidth().clickable { on = !on; F.setEnabled(context, on) }.padding(OwlexSpace.md),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            RowIcon(Iconsax.MessageText)
+            Column(Modifier.weight(1f)) {
+                Text("Bubble over other apps", style = OwlexType.CardTitle, color = OwlexColors.TextPrimary)
+                Text(
+                    "When you leave the app, Owly floats like a chat head; tap it to talk in a floating window",
+                    style = OwlexType.Hint, color = OwlexColors.TextTertiary
+                )
+            }
+            Switch(
+                checked = on, onCheckedChange = { on = it; F.setEnabled(context, it) },
+                colors = SwitchDefaults.colors(
+                    checkedThumbColor = OwlexColors.OnPrimary, checkedTrackColor = OwlexColors.Primary,
+                    uncheckedThumbColor = OwlexColors.IconMuted, uncheckedTrackColor = OwlexColors.Fill, uncheckedBorderColor = OwlexColors.Border
+                )
+            )
+        }
+        if (on && android.os.Build.VERSION.SDK_INT >= 30) {
+            Divider()
+            if (!notify) {
+                ActionRow(Iconsax.InfoCircle, "Allow notifications", "Bubbles are notifications: Android needs your OK first") {
+                    runCatching {
+                        context.startActivity(
+                            android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                                .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE, context.packageName)
+                        )
+                    }
+                }
+            } else {
+                ActionRow(
+                    Iconsax.Setting,
+                    if (allowed) "Bubbles are allowed" else "Allow bubbles",
+                    if (allowed) "Change it in Android's settings" else "Android shows them only once you choose \"All conversations can bubble\" for Owlex"
+                ) { runCatching { context.startActivity(F.bubbleSettings(context)) } }
+            }
+        }
+        Divider()
+        Text(
+            "Owly keeps working in the background (a small notice shows it) and stops when you swipe the app away from the recent apps.",
+            Modifier.padding(OwlexSpace.md), style = OwlexType.Hint, color = OwlexColors.TextTertiary
+        )
     }
 }
 

@@ -40,7 +40,15 @@ import com.owlex.ai.update.UpdateManager
 /** Main is the chat with its drawer; the other screens open from the drawer and menus. */
 private enum class Screen { Main, Settings, Log, Terminal, Linux, Projects, ModelTerminal, Browser, Files, Code, Connectors }
 
-class MainActivity : ComponentActivity() {
+open class MainActivity : ComponentActivity() {
+
+    /** True in Owly's floating bubble ([BubbleActivity]). */
+    open val inBubble: Boolean get() = false
+
+    companion object {
+        /** The conversation to open, "c:<id>" or "p:<id>". */
+        const val EXTRA_TARGET = "target"
+    }
 
     private var themeMode by mutableStateOf(ThemeMode.System)
 
@@ -50,6 +58,14 @@ class MainActivity : ComponentActivity() {
         // Look for an update on every launch; it downloads in the background.
         if (savedInstanceState == null) UpdateManager.checkAndDownload()
 
+        // Once: notifications, for the floating bubble and the background notice.
+        if (Build.VERSION.SDK_INT >= 33 && !inBubble && !com.owlex.ai.background.Floating.canNotify(this)) {
+            val p = getSharedPreferences("floating", MODE_PRIVATE)
+            if (!p.getBoolean("asked", false)) {
+                p.edit().putBoolean("asked", true).apply()
+                requestPermissions(arrayOf(android.Manifest.permission.POST_NOTIFICATIONS), 7)
+            }
+        }
         val versionName = AppLog.versionName(this)
         setContent {
             val dark = when (themeMode) {
@@ -77,7 +93,9 @@ class MainActivity : ComponentActivity() {
                 // The chat on the main page ("c:<id>", or "p:<id>" for a project's), and the
                 // Linux the Terminal opens in (a project's own, or null for the Linux in use).
                 // The app opens on a new chat.
-                var target by rememberSaveable { mutableStateOf("c:" + Chats.newId()) }
+                var target by rememberSaveable { mutableStateOf(intent?.getStringExtra(EXTRA_TARGET) ?: ("c:" + Chats.newId())) }
+                // The bubble opens on the conversation shown last.
+                androidx.compose.runtime.LaunchedEffect(target) { com.owlex.ai.background.Floating.lastTarget = target }
                 var terminalEnv by remember { mutableStateOf<LinuxEnv.Env?>(null) }
                 var modelTermKey by rememberSaveable { mutableStateOf("") }
                 var browserEnv by rememberSaveable { mutableStateOf<String?>(null) }
@@ -185,8 +203,18 @@ class MainActivity : ComponentActivity() {
         super.onPause()
     }
 
+    override fun onStart() {
+        super.onStart()
+        if (!inBubble) {
+            // Keeps working once the user leaves; the bubble goes while the app is on screen.
+            com.owlex.ai.background.Floating.start(this)
+            com.owlex.ai.background.Floating.hideBubble(this)
+        }
+    }
+
     override fun onStop() {
         super.onStop()
+        if (!inBubble && !isChangingConfigurations && !isFinishing) com.owlex.ai.background.Floating.showBubble(this)
         // Leaving the app: make sure GitHub has the latest log.
         LogUploader.uploadNow()
     }
