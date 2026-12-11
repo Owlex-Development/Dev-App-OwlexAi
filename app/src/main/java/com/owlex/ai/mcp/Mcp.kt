@@ -84,6 +84,7 @@ object Mcp {
         app = context.applicationContext
         _servers.value = runCatching { read() }.getOrElse { AppLog.w(TAG, "Could not read connectors: ${it.message}"); emptyList() }
         _usage.value = readUsage()
+        _broken.value = readBroken()
         connectAll()
     }
 
@@ -133,7 +134,14 @@ object Mcp {
     }
 
     /** Some connector could not connect: the drawer shows a warning. */
-    val anyFailed: kotlinx.coroutines.flow.Flow<Boolean> = _status.map { all -> all.values.any { it is Status.Failed } }
+    val anyFailed: kotlinx.coroutines.flow.Flow<Boolean> = _status.map { all ->
+        all.any { (k, v) -> v is Status.Failed && k.substringBefore('@') !in _broken.value && _servers.value.any { it.id == k.substringBefore('@') && it.enabledIn.isNotEmpty() } }
+    }
+
+    /** How many connectors are connected now (anywhere), for the drawer. */
+    val connectedCount: kotlinx.coroutines.flow.Flow<Int> = _status.map { all ->
+        all.filterValues { it is Status.Ready }.keys.map { it.substringBefore('@') }.distinct().size
+    }
 
     // ---- The list ----
 
@@ -152,11 +160,14 @@ object Mcp {
     fun remove(id: String) {
         disconnect(id)
         _servers.update { list -> list.filter { it.id != id } }
+        if (id in _broken.value) { brokenPrefs.edit().remove(id).remove("$id|was").apply(); _broken.update { it - id } }
         save()
         AppLog.i(TAG, "Removed $id")
     }
 
     fun setEnabled(id: String, scope: String, on: Boolean) {
+        // Turned on by hand: it gets another chance.
+        if (on && id in _broken.value) { brokenPrefs.edit().remove(id).remove("$id|was").apply(); _broken.update { it - id } }
         _servers.update { list -> list.map { if (it.id == id) it.copy(enabledIn = if (on) it.enabledIn + scope else it.enabledIn - scope) else it } }
         save()
     }
@@ -226,7 +237,17 @@ object Mcp {
                     val linux = env ?: throw McpError("Needs a Linux: install one in Linux first")
                     // One local start at a time in a Linux: npx and uvx share their caches, and two
                     // downloads at once break each other.
-                    startLocks.getOrPut(linux.key) { Mutex() }.withLock { startLocal(server, linux, key, onLine) }
+                    startLocks.getOrPut(linux.key) { Mutex() }.withLock {
+                        try {
+                            startLocal(server, linux, key, onLine)
+                        } catch (first: Exception) {
+                            if (first is kotlinx.coroutines.CancellationException) throw first
+                            // A second chance: a download or a start can hang or break once.
+                            AppLog.w(TAG, "${server.name} did not start in ${linux.key} (${shortReason(first.message)}); trying once more")
+                            onLine("Trying ${server.name} once more…")
+                            startLocal(server, linux, key, onLine)
+                        }
+                    }
                 }
                 else {
                     fun say(line: String) { setStatus(key, Status.Connecting(line)); onLine(line) }
@@ -240,9 +261,14 @@ object Mcp {
                 c
             } catch (e: Exception) {
                 if (e is kotlinx.coroutines.CancellationException) throw e
-                val reason = e.message ?: e.javaClass.simpleName
+                val full = e.message ?: e.javaClass.simpleName
+                val reason = shortReason(full)
                 setStatus(key, Status.Failed(reason))
+                // A program that still does not start after its second chance is put in the
+                // "Not working" list: off everywhere, no longer suggested, until the user tries it again.
+                if (server.local && !isKeyProblem(full)) markBroken(server, reason)
                 AppLog.w(TAG, "${server.name} failed${env?.let { " in ${it.key}" } ?: ""} after ${System.currentTimeMillis() - started} ms: $reason" +
+                    (if (full != reason) "\n$full" else "") +
                     (_console.value[server.id]?.takeIf { server.local && it.isNotBlank() }?.let { "\n--- its output (last lines) ---\n" + it.trimEnd().lines().takeLast(40).joinToString("\n") } ?: ""))
                 throw if (e is McpError) e else McpError(reason)
             }
@@ -311,6 +337,46 @@ object Mcp {
         if (server.catalog == null && server.header != null) server.values["token"]?.takeIf { it.isNotBlank() }?.let { out[server.header] = server.prefix + it }
         return out
     }
+
+    /** The line of a long error that says what went wrong ("AttributeError: …"), not the whole trace. */
+    fun shortReason(message: String?): String {
+        val lines = message.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() && it.any(Char::isLetter) }
+        val line = lines.lastOrNull { Regex("""(Error|Exception|error:|ERR!|not found|denied|refused|timed out|Could not|failed)""", RegexOption.IGNORE_CASE).containsMatchIn(it) }
+            ?: lines.lastOrNull() ?: "Unknown error"
+        return if (line.length > 180) line.take(180) + "…" else line
+    }
+
+    private fun isKeyProblem(message: String) = Regex("""\b(401|403)\b|key|token|unauthori[sz]ed""", RegexOption.IGNORE_CASE).containsMatchIn(message)
+
+    // ---- Not working ----
+
+    private val brokenPrefs get() = app.getSharedPreferences("mcp_broken", Context.MODE_PRIVATE)
+    private val _broken = MutableStateFlow<Map<String, String>>(emptyMap())
+    /** Connectors that did not start even after a second chance: id to why. */
+    val broken: StateFlow<Map<String, String>> = _broken.asStateFlow()
+
+    private fun markBroken(server: McpServer, reason: String) {
+        if (server.id in _broken.value) return
+        brokenPrefs.edit().putString(server.id, reason).putStringSet("${server.id}|was", server.enabledIn).apply()
+        _broken.update { it + (server.id to reason) }
+        _servers.update { list -> list.map { if (it.id == server.id) it.copy(enabledIn = emptySet()) else it } }
+        save()
+        AppLog.w(TAG, "${server.name} put in Not working: $reason")
+    }
+
+    /** The user gives [id] another try: it is turned back on where it was, and connected. */
+    fun retryBroken(id: String) {
+        val was = brokenPrefs.getStringSet("$id|was", emptySet()).orEmpty()
+        brokenPrefs.edit().remove(id).remove("$id|was").apply()
+        _broken.update { it - id }
+        if (was.isNotEmpty()) _servers.update { list -> list.map { if (it.id == id) it.copy(enabledIn = it.enabledIn + was) else it } }
+        save()
+        AppLog.i(TAG, "$id taken out of Not working")
+        check(id)
+    }
+
+    private fun readBroken(): Map<String, String> =
+        brokenPrefs.all.filterKeys { !it.contains('|') }.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
 
     private val checks = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 

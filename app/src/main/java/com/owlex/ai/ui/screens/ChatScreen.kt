@@ -528,7 +528,6 @@ private fun Composer(
             .clip(shape)
             .background(OwlexColors.Surface)
             .border(OwlexSize.Hairline, OwlexColors.Border, shape)
-            .animateContentSize()
             .padding(OwlexSpace.xs)
     ) {
         // The model's icon sits in the capsule; once it opens, the icon glides to the model's
@@ -537,7 +536,12 @@ private fun Composer(
             val shared = this
             AnimatedContent(
                 expanded,
-                transitionSpec = { fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120)) using null },
+                // The box's height follows the content as it changes (without it the box kept the open
+                // height while closing, a tall empty capsule for a moment when the keyboard went away).
+                transitionSpec = {
+                    fadeIn(tween(220, delayMillis = 60)) togetherWith fadeOut(tween(120)) using
+                        androidx.compose.animation.SizeTransform(clip = false) { _, _ -> tween(220) }
+                },
                 label = "composer"
             ) { open ->
                 // Only the icon travels: its size never changes, so nothing is squeezed on the way.

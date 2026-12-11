@@ -18,6 +18,8 @@ class FloatingChatActivity : MainActivity() {
     override fun onStop() {
         super.onStop()
         if (current === this) current = null
+        // The head goes back to where it was before the conversation opened.
+        com.owlex.ai.background.ChatHead.dock(this, false)
     }
 
     override fun onNewIntent(intent: Intent) {

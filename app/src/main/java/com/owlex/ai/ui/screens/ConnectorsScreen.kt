@@ -1,5 +1,7 @@
 package com.owlex.ai.ui.screens
 
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -165,7 +167,10 @@ fun ConnectorsScreen(onBack: () -> Unit) {
             Kind.Free -> entry?.free == true
         }
     }
-    val mine = servers.filter { s -> matches(s.name, s.catalog?.description.orEmpty(), s.catalog) || (category == null && kind == Kind.All && query.isBlank()) }
+    val broken by Mcp.broken.collectAsState()
+    var brokenOpen by rememberSaveable { mutableStateOf(false) }
+    val notWorking = servers.filter { it.id in broken }
+    val mine = servers.filter { it.id !in broken }.filter { s -> matches(s.name, s.catalog?.description.orEmpty(), s.catalog) || (category == null && kind == Kind.All && query.isBlank()) }
     val catalog = McpCatalog.entries.withIndex()
         .filter { (_, e) -> servers.none { it.id == e.id } && matches(e.name, e.description, e) }
         .let { list ->
@@ -244,6 +249,11 @@ fun ConnectorsScreen(onBack: () -> Unit) {
                             if (Mcp.statusOf(s) is Mcp.Status.Connecting) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = OwlexColors.TextTertiary)
                             else Row(verticalAlignment = Alignment.CenterVertically) {
                                 if (bad) Icon(Iconsax.DangerBold, "Could not connect", Modifier.padding(end = 6.dp).size(18.dp), tint = Color(0xFFE5A100))
+                                // Connected: a green dot.
+                                else if (Mcp.statusOf(s) is Mcp.Status.Ready) Box(
+                                    Modifier.padding(end = 8.dp).size(9.dp).clip(RoundedCornerShape(50)).background(Color(0xFF34A853))
+                                        .semantics { contentDescription = "Connected" }
+                                )
                                 Icon(Iconsax.ArrowRight, null, Modifier.size(18.dp), tint = OwlexColors.IconMuted)
                             }
                         }
@@ -264,6 +274,26 @@ fun ConnectorsScreen(onBack: () -> Unit) {
                     if (i > 0) RowDivider(OwlexSpace.md + 40.dp + OwlexSpace.sm)
                     ConnectorRow(e.brand, e.name, e.description, false, onClick = { adding = e }, entry = e) {
                         Icon(Iconsax.ArrowRight, null, Modifier.size(18.dp), tint = OwlexColors.IconMuted)
+                    }
+                }
+            }
+            // Connectors that did not start even after a second chance: off, and not suggested.
+            if (notWorking.isNotEmpty()) {
+                Spacer(Modifier.height(OwlexSpace.lg))
+                Row(Modifier.fillMaxWidth().clickable { brokenOpen = !brokenOpen }, verticalAlignment = Alignment.CenterVertically) {
+                    SectionLabel("Not working · ${notWorking.size}", Modifier.weight(1f))
+                    Text(if (brokenOpen) "Hide" else "Show", Modifier.padding(bottom = OwlexSpace.xs), style = OwlexType.Hint, color = Color(0xFF2659A8))
+                }
+                if (brokenOpen) GroupCard {
+                    notWorking.forEachIndexed { i, s ->
+                        if (i > 0) RowDivider(OwlexSpace.md + 40.dp + OwlexSpace.sm)
+                        ConnectorRow(s.brand, s.name, broken[s.id].orEmpty(), true, onClick = { opened = s.id }) {
+                            Text(
+                                "Try again",
+                                Modifier.clip(RoundedCornerShape(8.dp)).clickable { Mcp.retryBroken(s.id) }.padding(6.dp),
+                                style = OwlexType.Hint, color = Color(0xFF2659A8)
+                            )
+                        }
                     }
                 }
             }
@@ -514,7 +544,7 @@ private fun ConnectorSheet(id: String, onDismiss: () -> Unit) {
                 Column(Modifier.weight(1f)) {
                     Text(server.name, style = OwlexType.Title, color = OwlexColors.TextPrimary)
                     Text(
-                        if (server.local) "Runs in your Linux · ${server.command}" else server.url.orEmpty(),
+                        if (server.local) "Runs in your Linux · ${server.catalog?.command ?: server.command}" else server.url.orEmpty(),
                         style = OwlexType.Hint, color = OwlexColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis
                     )
                 }
@@ -532,8 +562,13 @@ private fun ConnectorSheet(id: String, onDismiss: () -> Unit) {
                     if (status is Mcp.Status.Connecting) CircularProgressIndicator(Modifier.size(12.dp), strokeWidth = 1.5.dp, color = dot)
                     else Box(Modifier.size(10.dp).clip(RoundedCornerShape(50)).background(dot))
                     Spacer(Modifier.width(OwlexSpace.sm))
-                    Text(line, Modifier.weight(1f), style = OwlexType.Body, color = OwlexColors.TextPrimary)
-                    Text("Check", Modifier.clip(RoundedCornerShape(8.dp)).clickable { Mcp.check(server.id) }.padding(6.dp), style = OwlexType.Hint, color = Color(0xFF2659A8))
+                    // One or two lines at most: the whole error is in the install log below.
+                    Text(Mcp.shortReason(line), Modifier.weight(1f), style = OwlexType.Body, color = OwlexColors.TextPrimary, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                    Text(
+                        if (server.id in Mcp.broken.value) "Try again" else "Check",
+                        Modifier.clip(RoundedCornerShape(8.dp)).clickable { if (server.id in Mcp.broken.value) Mcp.retryBroken(server.id) else Mcp.check(server.id) }.padding(6.dp),
+                        style = OwlexType.Hint, color = Color(0xFF2659A8)
+                    )
                 }
             }
             Mcp.failureOf(server)?.takeIf { status !is Mcp.Status.Failed }?.let { (where, why) ->
@@ -541,7 +576,7 @@ private fun ConnectorSheet(id: String, onDismiss: () -> Unit) {
                 Row(verticalAlignment = Alignment.Top) {
                     Icon(Iconsax.DangerBold, null, Modifier.padding(top = 2.dp).size(16.dp), tint = Color(0xFFE5A100))
                     Spacer(Modifier.width(6.dp))
-                    Text("Failed in $where: $why", style = OwlexType.Hint, color = OwlexColors.Error)
+                    Text("Failed in $where: ${Mcp.shortReason(why)}", style = OwlexType.Hint, color = OwlexColors.Error, maxLines = 2, overflow = TextOverflow.Ellipsis)
                 }
             }
             // What installing and starting it printed: read-only, like a terminal.
@@ -656,6 +691,19 @@ private fun InstallConsole(id: String, installing: Boolean) {
         Icon(Iconsax.Terminal, null, Modifier.size(16.dp), tint = OwlexColors.TextTertiary)
         Spacer(Modifier.width(OwlexSpace.xs))
         Text(if (installing) "Installing · live" else "Install log", Modifier.weight(1f), style = OwlexType.Hint, color = OwlexColors.TextSecondary)
+        if (text.isNotEmpty()) {
+            val context = LocalContext.current
+            Text(
+                "Copy",
+                Modifier.clip(RoundedCornerShape(8.dp)).clickable {
+                    val cm = context.getSystemService(android.content.ClipboardManager::class.java)
+                    cm?.setPrimaryClip(android.content.ClipData.newPlainText("Install log", text))
+                    Toast.makeText(context, "Install log copied", Toast.LENGTH_SHORT).show()
+                }.padding(horizontal = 6.dp, vertical = 2.dp),
+                style = OwlexType.Hint, color = Color(0xFF2659A8)
+            )
+            Spacer(Modifier.width(6.dp))
+        }
         Text("Read only", style = OwlexType.Hint, color = OwlexColors.TextHint)
         if (!installing) {
             Spacer(Modifier.width(4.dp))

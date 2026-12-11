@@ -105,10 +105,43 @@ object ChatHead {
         FloatingChatActivity.current?.finish()
     }
 
+    /** Where the head was before the conversation opened: it goes back there once it closes. */
+    private var beforeOpen: Pair<Int, Int>? = null
+
+    /**
+     * Moves the head to the top right while the conversation is open, as Messenger does, the
+     * window opening under it; [open] false takes it back where it was.
+     */
+    fun dock(context: Context, open: Boolean) {
+        val v = head ?: return
+        val p = params ?: return
+        val app = context.applicationContext
+        val wm = app.getSystemService(WindowManager::class.java)
+        val m = app.resources.displayMetrics
+        val (toX, toY) = if (open) {
+            if (beforeOpen == null) beforeOpen = p.x to p.y
+            val statusBar = app.resources.getIdentifier("status_bar_height", "dimen", "android").takeIf { it > 0 }?.let { app.resources.getDimensionPixelSize(it) } ?: dp(app, 24)
+            (m.widthPixels - v.width + v.paddingRight - dp(app, 8)) to (statusBar + dp(app, 6))
+        } else beforeOpen?.also { beforeOpen = null } ?: return
+        val fromX = p.x; val fromY = p.y
+        ValueAnimator.ofFloat(0f, 1f).apply {
+            duration = 280
+            interpolator = OvershootInterpolator(1.1f)
+            addUpdateListener { a ->
+                val f = a.animatedValue as Float
+                p.x = (fromX + (toX - fromX) * f).toInt(); p.y = (fromY + (toY - fromY) * f).toInt()
+                runCatching { wm.updateViewLayout(v, p) }
+            }
+            start()
+        }
+        if (!open) { lastX = toX; lastY = toY }
+    }
+
     /** Opens the conversation over the current app, or puts it away when it is open. */
     private fun toggle(context: Context) {
         FloatingChatActivity.current?.let { it.finish(); return }
         AppLog.i(TAG, "Chat head tapped: opening the conversation")
+        dock(context, true)
         context.startActivity(
             Intent(context, FloatingChatActivity::class.java)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
@@ -195,6 +228,7 @@ object ChatHead {
                         start()
                     }
                     lastX = target; lastY = p.y
+                    beforeOpen = null
                 }
             }
             return true

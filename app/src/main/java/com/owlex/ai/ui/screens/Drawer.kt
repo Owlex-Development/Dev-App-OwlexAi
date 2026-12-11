@@ -3,6 +3,7 @@ package com.owlex.ai.ui.screens
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -113,7 +114,8 @@ fun DrawerContent(
                 item { DrawerRow(Iconsax.Code, "Code", false) { onOpen(Place.Code) } }
                 item {
                     val failing by com.owlex.ai.mcp.Mcp.anyFailed.collectAsState(false)
-                    DrawerRow(Iconsax.Plugin, "Connectors", false, warning = failing) { onOpen(Place.Connectors) }
+                    val connected by com.owlex.ai.mcp.Mcp.connectedCount.collectAsState(0)
+                    DrawerRow(Iconsax.Plugin, "Connectors", false, warning = failing, connected = connected) { onOpen(Place.Connectors) }
                 }
                 item { DrawerRow(Iconsax.Setting, "Settings", false) { onOpen(Place.Settings) } }
                 when (updateState) {
@@ -173,7 +175,7 @@ fun DrawerContent(
 
 /** A pill row of the drawer: icon and bold label; grey when it is where the user is. */
 @Composable
-private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint: Color = OwlexColors.Icon, busy: Boolean = false, warning: Boolean = false, onClick: () -> Unit) {
+private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint: Color = OwlexColors.Icon, busy: Boolean = false, warning: Boolean = false, connected: Int = 0, onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -190,6 +192,13 @@ private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint:
         if (warning) {
             Spacer(Modifier.width(OwlexSpace.sm))
             Icon(Iconsax.DangerBold, "A connector could not connect", Modifier.size(18.dp), tint = Color(0xFFE5A100))
+        }
+        // How many connectors are connected, with a green dot.
+        if (connected > 0) {
+            Spacer(Modifier.weight(1f))
+            Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFF34A853)))
+            Spacer(Modifier.width(6.dp))
+            Text("$connected connected", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
         }
         if (busy) {
             Spacer(Modifier.width(OwlexSpace.sm))

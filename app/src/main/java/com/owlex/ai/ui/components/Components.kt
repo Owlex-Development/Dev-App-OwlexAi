@@ -450,7 +450,7 @@ fun FloatingFrame(enabled: Boolean, onClose: () -> Unit, content: @Composable ()
         androidx.compose.foundation.layout.Box(
             Modifier.align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .fillMaxHeight(0.84f)
+                .fillMaxHeight(0.86f)
                 .clip(shape)
                 .background(OwlexColors.Background)
                 .clickable(interactionSource = null, indication = null) {}

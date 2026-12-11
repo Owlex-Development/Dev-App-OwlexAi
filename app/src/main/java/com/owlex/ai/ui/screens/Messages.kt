@@ -190,7 +190,10 @@ internal fun Conversation(
     }
 
     val scope = rememberCoroutineScope()
-    Box(Modifier.fillMaxSize()) {
+    val asking = messages.lastOrNull { it.permission == "ask" }
+    val questioning = messages.lastOrNull { it.questions != null && it.streaming }
+    Column(Modifier.fillMaxSize()) {
+    Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(
         state = listState,
         modifier = Modifier.fillMaxSize().edgeFade(),
@@ -210,14 +213,6 @@ internal fun Conversation(
                 )
             }
         }
-        // A step waiting for the user's OK: asked about at the bottom, like a question.
-        messages.lastOrNull { it.permission == "ask" }?.let { asking ->
-            item(key = "ask-${asking.id}") { PermissionCard(asking, onAnswer) }
-        }
-        // Owly's questions, waiting for the user's answers.
-        messages.lastOrNull { it.questions != null && it.streaming }?.let { asking ->
-            item(key = "questions-${asking.id}") { QuestionsCard(asking, onAnswerQuestions) }
-        }
     }
     // Back down to the newest message, once scrolled away from it.
     androidx.compose.animation.AnimatedVisibility(
@@ -235,6 +230,25 @@ internal fun Conversation(
                 }
             }
         })
+    }
+    }
+    // A step waiting for the user's OK, or Owly's questions: fixed just above the input, never
+    // in the middle of the conversation, whatever is scrolled.
+    val card = asking ?: questioning
+    androidx.compose.animation.AnimatedVisibility(
+        visible = card != null,
+        enter = androidx.compose.animation.fadeIn() + androidx.compose.animation.expandVertically(expandFrom = Alignment.Bottom),
+        exit = androidx.compose.animation.fadeOut() + androidx.compose.animation.shrinkVertically(shrinkTowards = Alignment.Bottom)
+    ) {
+        Box(
+            Modifier.fillMaxWidth().heightIn(max = 440.dp).verticalScroll(rememberScrollState())
+                .padding(horizontal = OwlexSpace.lg).padding(bottom = OwlexSpace.sm)
+        ) {
+            when {
+                asking != null -> androidx.compose.runtime.key(asking.id) { PermissionCard(asking, onAnswer) }
+                questioning != null -> androidx.compose.runtime.key(questioning.id) { QuestionsCard(questioning, onAnswerQuestions) }
+            }
+        }
     }
     }
 }

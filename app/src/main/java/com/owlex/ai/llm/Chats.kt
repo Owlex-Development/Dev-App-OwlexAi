@@ -343,7 +343,8 @@ class ChatController(
                             }
                             update(replyId) { it.copy(status = null) }
                             tools = found
-                            failedNote = if (failed.isNotEmpty()) "\n(These connectors could not connect now: ${failed.joinToString().take(1200)}. If the user wants one of them, say in one line why it failed and go on with the others.)" else ""
+                            failedNote = if (failed.isNotEmpty()) "\n(These connectors do not work now and were set aside: ${failed.joinToString().take(1200)}. Do not wait for them: " +
+                                "if the task needs what one of them does, ask to add another connector that does the same job (see CONNECTORS YOU CAN ADD), or do it with your other tools; say in one line why it failed.)" else ""
                             starting = later
                             toolsPrompt = Mcp.promptFor(found, native = nativeCalls && Gemini.canCallFunctions(model.id)) + failedNote + startingNote(starting)
                         } else toolsPrompt = ""
@@ -489,7 +490,8 @@ class ChatController(
                                 val error = failed.firstOrNull { it.startsWith(added.name) }
                                 val text = when {
                                     mine.isNotEmpty() -> "The user added ${added.name}. Its tools are yours now: ${mine.joinToString { it.fullName }.take(1500)}. Use them for the task."
-                                    error != null -> "${added.name} was added but could not start: $error. Tell the user in one line, and go on without it."
+                                    error != null -> "${added.name} could not start ($error) and was put in the Not working list. Tell the user in one line, then at once " +
+                                        "ask to add another connector that does the same job (see CONNECTORS YOU CAN ADD), or do it with your other tools."
                                     else -> "${added.name} was added and is still starting; its tools come as soon as it is ready. Go on with the rest meanwhile."
                                 }
                                 if (mine.isNotEmpty()) doneNow++
@@ -628,7 +630,8 @@ class ChatController(
         if (Permissions.mode(permissionsScope, Permissions.Kind.Connectors) == Permissions.Mode.Deny) return emptyList()
         val on = Mcp.enabledFor(scopeKey).map { it.id }.toSet()
         val hasLinux = connectorsLinux() != null
-        return McpCatalog.entries.filter { it.free && it.id !in on && it.id !in declinedConnectors && (!it.local || hasLinux) }
+        val broken = Mcp.broken.value.keys
+        return McpCatalog.entries.filter { it.free && it.id !in on && it.id !in broken && it.id !in declinedConnectors && (!it.local || hasLinux) }
     }
 
     /** The list of connectors Owly may suggest, and when to, for its instructions. */
