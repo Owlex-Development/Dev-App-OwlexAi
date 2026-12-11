@@ -24,12 +24,38 @@ object Quota {
     /** The free tier's limits (Google AI Studio, Dec 2026). */
     fun limitsOf(modelId: String): Limits {
         val id = modelId.lowercase()
-        return when {
+        val base = when {
             "flash-lite" in id -> Limits(rpm = 15, tpm = 250_000, rpd = 500)
             "flash" in id -> Limits(rpm = 10, tpm = 250_000, rpd = 250)
             "gemma" in id -> Limits(rpm = 30, tpm = 15_000, rpd = 14_400)
             else -> Limits(rpm = 5, tpm = 125_000, rpd = 100)
         }
+        // What Google said the limits of this key are, when it refused a request: newer models
+        // often allow far fewer (20 a day) than the older ones of the same name.
+        if (!::app.isInitialized) return base
+        val rpd = prefs.getInt("rpd|$modelId", 0).takeIf { it > 0 } ?: base.rpd
+        val rpm = prefs.getInt("rpm|$modelId", 0).takeIf { it > 0 } ?: base.rpm
+        return base.copy(rpm = rpm, rpd = rpd)
+    }
+
+    /**
+     * Learns from Google's 429 [message] for [modelId] ("limit: 20 … per day"): the limit is
+     * kept, and when the day's is reached no more requests go to it until tomorrow.
+     */
+    fun learn(modelId: String, message: String) {
+        if (!::app.isInitialized) return
+        val limit = Regex("""limit:\s*(\d+)""").find(message)?.groupValues?.get(1)?.toIntOrNull()?.takeIf { it > 0 } ?: return
+        val perDay = message.contains("per day", true) || message.contains("PerDay")
+        val perMinute = message.contains("per minute", true) || message.contains("PerMinute")
+        val edit = prefs.edit()
+        if (perDay) {
+            edit.putInt("rpd|$modelId", limit)
+            // Today's count is set to the limit: the app stops asking it until Google's day ends.
+            edit.putString(modelId, "${today()}|${maxOf(usedToday(modelId), limit)}")
+        } else if (perMinute) edit.putInt("rpm|$modelId", limit)
+        edit.apply()
+        AppLog.i(TAG, "$modelId: Google's limit is $limit ${if (perDay) "a day" else if (perMinute) "a minute" else ""}")
+        changes.value++
     }
 
     /** Stays this far under each per-minute limit, for requests from elsewhere with the same key. */

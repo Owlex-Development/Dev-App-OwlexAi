@@ -111,7 +111,7 @@ object Mcp {
      * ready by the first message.
      */
     fun warmUp(scope: String, env: LinuxEnv.Env?) {
-        val servers = enabledFor(scope).filter { s -> (_status.value[keyOf(s, env)] !is Status.Ready) && !(s.local && env == null) }
+        val servers = enabledFor(scope).filter { s -> (_status.value[keyOf(s, env)].let { it !is Status.Ready && it !is Status.Connecting }) && !(s.local && env == null) }
         if (servers.isEmpty()) return
         AppLog.i(TAG, "Starting ${servers.joinToString { it.name }} for $scope in ${env?.key ?: "no Linux"} ahead of use")
         servers.forEach { s -> checks.launch { runCatching { connect(s, if (s.local) env else null) } } }
@@ -413,7 +413,11 @@ object Mcp {
         "(from its error), then go on with other tools or with what you have."
 
     fun find(tools: List<Offered>, name: String): Offered? =
-        tools.firstOrNull { it.fullName == name } ?: tools.firstOrNull { it.tool.name == name } ?: tools.firstOrNull { name.endsWith("." + it.tool.name) }
+        tools.firstOrNull { it.fullName == name } ?: tools.firstOrNull { it.tool.name == name } ?: tools.firstOrNull { name.endsWith("." + it.tool.name) } ?:
+            // Some models write the name with other signs ("desktop-commander:write_file", "…__write_file").
+            simple(name).let { n -> tools.firstOrNull { simple(it.fullName) == n } }
+
+    private fun simple(name: String) = name.lowercase().replace(Regex("[^a-z0-9]"), "")
 
     // ---- Use per day ----
 
