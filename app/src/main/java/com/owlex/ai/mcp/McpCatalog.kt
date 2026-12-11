@@ -196,7 +196,7 @@ object McpCatalog {
             "npx -y @modelcontextprotocol/server-postgres \"\$DATABASE_URL\"", pop = 65,
             fields = listOf(key("DATABASE_URL", "Connection address", "postgresql://user:password@host:5432/db"))),
         uv("sqlite", "SQLite", "SQLite", Category.Data, "A SQLite database in your Linux (/root/owly.db): tables, queries, notes",
-            "uvx mcp-server-sqlite --db-path /root/owly.db", pop = 50),
+            "uvx --with 'mcp<1.20' mcp-server-sqlite --db-path /root/owly.db", pop = 50),
         uv("mysql", "MySQL", "MySQL", Category.Data, "Tables and SQL queries on a MySQL database",
             "uvx --from mysql-mcp-server mysql_mcp_server", pop = 45,
             fields = listOf(

@@ -111,7 +111,7 @@ object Mcp {
      * ready by the first message.
      */
     fun warmUp(scope: String, env: LinuxEnv.Env?) {
-        val servers = enabledFor(scope).filter { s -> (_status.value[keyOf(s, env)].let { it !is Status.Ready && it !is Status.Connecting }) && !(s.local && env == null) }
+        val servers = enabledFor(scope).filter { s -> (_status.value[keyOf(s, env)].let { it !is Status.Ready && it !is Status.Connecting && it !is Status.Failed }) && !(s.local && env == null) }
         if (servers.isEmpty()) return
         AppLog.i(TAG, "Starting ${servers.joinToString { it.name }} for $scope in ${env?.key ?: "no Linux"} ahead of use")
         servers.forEach { s -> checks.launch { runCatching { connect(s, if (s.local) env else null) } } }
@@ -267,14 +267,20 @@ object Mcp {
             }
         }
         say("Starting ${server.name}…")
-        consoleLine(server.id, "$ ${server.command}")
+        // A catalog connector starts with the catalog's current command: one fixed in an update
+        // works without adding it again.
+        val command = server.catalog?.command?.takeIf { server.local } ?: server.command!!
+        consoleLine(server.id, "$ $command")
         val vars = server.catalog?.fields?.mapNotNull { f -> f.env?.let { name -> server.values[f.key]?.takeIf { it.isNotBlank() }?.let { name to it } } }?.toMap().orEmpty()
         // Each Node connector downloads into its own npm cache: npm's shared cache breaks
         // ("syscall rename") when two programs use it at once inside proot.
-        val cache = if (server.runtime == McpCatalog.Runtime.Node || server.command.orEmpty().startsWith("npx")) mapOf("npm_config_cache" to "/root/.cache/owly-npm/${server.id}") else emptyMap()
-        AppLog.i(TAG, "Starting ${server.name} in ${env.key}: ${server.command} (keys given: ${vars.keys.joinToString().ifEmpty { "none" }})")
+        val cache = if (server.runtime == McpCatalog.Runtime.Node || command.startsWith("npx")) mapOf("npm_config_cache" to "/root/.cache/owly-npm/${server.id}")
+            // Python programs run on Python 3.12: on the newest Python, uv picks, some of them fail to start.
+            else if (server.runtime == McpCatalog.Runtime.Uv || command.startsWith("uvx")) mapOf("UV_PYTHON" to "3.12")
+            else emptyMap()
+        AppLog.i(TAG, "Starting ${server.name} in ${env.key}: $command (keys given: ${vars.keys.joinToString().ifEmpty { "none" }})")
         val secrets = vars.values.filter { it.length >= 4 }
-        val c = StdioMcp(env, server.command!!, vars + cache, server.id) { line ->
+        val c = StdioMcp(env, command, vars + cache, server.id) { line ->
             // A program could print a key it was given: never shown.
             consoleLine(server.id, secrets.fold(line) { acc, v -> acc.replace(v, "••••") })
         }
