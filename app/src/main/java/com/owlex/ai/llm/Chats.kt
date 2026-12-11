@@ -317,6 +317,7 @@ class ChatController(
                 var tools: List<Mcp.Offered> = emptyList()
                 // Task-list updates in a row with nothing else done: some models only send the list again and again.
                 var listOnly = 0
+                deniedNow.clear(); doneNow = 0; refusedNow = 0
                 var starting: List<String> = emptyList()
                 var failedNote = ""
                 // The model may run Linux commands: write, run what it asked, write again.
@@ -327,7 +328,9 @@ class ChatController(
                     // Connectors: connected once per answer, their tools told to Owly.
                     if (step == 0) {
                         val scopeKey = connectorsScope
-                        if (scopeKey != null && Mcp.enabledFor(scopeKey).isNotEmpty()) {
+                        // Connectors the user always denies are not offered at all.
+                        val connectorsDenied = Permissions.mode(permissionsScope, Permissions.Kind.Connectors) == Permissions.Mode.Deny
+                        if (scopeKey != null && !connectorsDenied && Mcp.enabledFor(scopeKey).isNotEmpty()) {
                             val (found, failed, later) = Mcp.toolsFor(scopeKey, connectorsLinux()) { line ->
                                 scope.launch { update(replyId) { if (it.streaming) it.copy(status = line) else it } }
                             }
@@ -350,6 +353,11 @@ class ChatController(
                                 toolsPrompt = Mcp.promptFor(now, native = nativeCalls && Gemini.canCallFunctions(model.id)) + failedNote + startingNote(starting)
                             }
                         }
+                    }
+                    // A tool the user refused is not offered again in this answer: the model kept asking for it.
+                    if (deniedNow.isNotEmpty() && tools.any { it.fullName in deniedNow }) {
+                        tools = tools.filter { it.fullName !in deniedNow }
+                        toolsPrompt = Mcp.promptFor(tools, native = nativeCalls && Gemini.canCallFunctions(model.id)) + failedNote + startingNote(starting)
                     }
                     val latest = AtomicReference("")
                     // Gemini's own function calling for connectors and questions where the model has
@@ -454,7 +462,17 @@ class ChatController(
                         else useConnector(useTool.groupValues[1], tools)
                         continue
                     }
-                    if (command == null) break
+                    if (command == null) {
+                        // Every step was refused: whatever the reply says, nothing was changed.
+                        if (refusedNow > 0 && doneNow == 0) {
+                            AppLog.w(TAG, "$name: $refusedNow steps refused, none done")
+                            messages += ChatMessage(
+                                System.nanoTime(), fromUser = false, note = true,
+                                text = "Nothing was changed: every step Owly tried in this answer was not allowed. You can change this in + → Permissions."
+                            )
+                        }
+                        break
+                    }
 
                     val toolId = System.nanoTime()
                     val script = command.groupValues[1].trim()
@@ -467,10 +485,12 @@ class ChatController(
                         val what = if (kind == Permissions.Kind.Edits) "change this file" else "run this command"
                         update(toolId) {
                             it.copy(
-                                text = "The user did not allow you to $what. Do not try it another way; say what you wanted to do, or go on without it.",
+                                text = "The user did not allow you to $what: it did NOT run and nothing was done. Do not try it another way, " +
+                                    "and do not say it was done: tell the user plainly what you could not do, or go on without it.",
                                 streaming = false, exitCode = -2, output = "Not allowed"
                             )
                         }
+                        refusedNow++
                         continue
                     }
                     val result = runCatching {
@@ -485,6 +505,7 @@ class ChatController(
                             val output = r.output.ifBlank { "(no output)" }.trimEnd()
                             // A failed command is logged in full, so its cause can be read later.
                             val failed = r.timedOut || r.exitCode != 0
+                            if (!failed) doneNow++
                             AppLog.log(
                                 if (failed) "W" else "I", "Chat",
                                 "$name · command $status${if (failed) " — full output:" else ":"}\n" + if (failed) output else forModel(output)
@@ -552,6 +573,11 @@ class ChatController(
     /** Off once Google refused this chat's functions: tools are then described as text. */
     private var nativeCalls = true
 
+    /** In the answer being written: tools the user refused, and steps done or refused. */
+    private val deniedNow = mutableSetOf<String>()
+    private var doneNow = 0
+    private var refusedNow = 0
+
     /** Tells Owly which connectors are still starting (their tools come once they are up). */
     private fun startingNote(names: List<String>): String = if (names.isEmpty()) "" else
         "\n(Still starting, not usable yet: ${names.joinToString()}. Their tools are added as soon as they are ready; " +
@@ -596,7 +622,10 @@ class ChatController(
             "the input: " + (if (native) "call $TASKS_TOOL" else "write a fenced block marked tasks holding the JSON") +
             " with the whole list each time, {\"tasks\": [{\"title\": \"Write index.html\", \"status\": \"in_progress\"}, " +
             "{\"title\": \"Run the server\", \"status\": \"pending\"}]}. Status is pending, in_progress, done or failed; one task " +
-            "in_progress at a time; update it as each step starts and ends. Not for a simple answer."
+            "in_progress at a time; update it as each step starts and ends. Not for a simple answer. Mark a task done only " +
+            "after a command or tool for it really succeeded.\n\nBe truthful about what you did: never say you created, " +
+            "changed, deleted, ran or reset anything unless a command or tool did it in this chat and succeeded. If a step " +
+            "was not allowed or failed, say so plainly."
 
     /**
      * Keeps Owly's new task list ([args]: {"tasks": [...]}), shown above the input. False when it is the
@@ -683,10 +712,13 @@ class ChatController(
         if (offered != null && parsed != null && !permitted(id, Permissions.Kind.Connectors, offered.fullName)) {
             update(id) {
                 it.copy(
-                    text = "The user did not allow the tool ${offered.fullName}. Do not try it again; answer without it or ask them.",
+                    text = "The user did not allow the tool ${offered.fullName}: it did NOT run and nothing was done. It is taken away " +
+                        "for this answer. Do not say it was done: tell the user plainly what you could not do, and go on only with what is allowed.",
                     streaming = false, exitCode = -2, output = "Not allowed"
                 )
             }
+            deniedNow += offered.fullName
+            refusedNow++
             return
         }
         val result = when {
@@ -694,6 +726,7 @@ class ChatController(
             offered == null -> McpResult("There is no tool named \"$name\". Use one of: ${tools.joinToString { it.fullName }.take(1500)}", true)
             else -> Mcp.call(offered, connectorsLinux(), arguments)
         }
+        if (!result.isError) doneNow++
         AppLog.log(if (result.isError) "W" else "I", "Chat", "${this.name} · tool ${offered?.fullName ?: name}${if (result.isError) " failed" else ""}:\n${forModel(result.text, 1500)}")
         update(id) {
             it.copy(
