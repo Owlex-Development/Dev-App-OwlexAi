@@ -415,7 +415,8 @@ object Gemini {
                     for (i in 0 until parts.length()) {
                         val part = parts.getJSONObject(i)
                         if (part.optBoolean("thought")) continue
-                        part.optJSONObject("functionCall")?.let { call ->
+                        val call = part.optJSONObject("functionCall")
+                        if (call != null) {
                             val block = JSONObject().put("tool", call.optString("name")).put("arguments", call.optJSONObject("args") ?: JSONObject())
                             added.append(if (text.isEmpty() && added.isEmpty()) "" else "\n\n").append("```mcp\n").append(block.toString()).append("\n```")
                             continue
