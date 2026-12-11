@@ -158,6 +158,7 @@ private fun ProjectChat(
         return
     }
     val chat = remember(project.id, project.name) { Projects.chatOf(project) }
+    androidx.compose.runtime.LaunchedEffect(project.id) { Projects.opened(project) }
     val state = states[project.id]
     val env = Projects.envOf(project)
     // Every link in a project's chat opens in that project's own browser.

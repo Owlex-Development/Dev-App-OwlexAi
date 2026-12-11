@@ -94,12 +94,41 @@ object Mcp {
     fun connectAll() {
         checks.launch {
             val linux = LinuxEnv.selectedDistro()?.let(LinuxEnv::envOf)?.takeIf { it.rootfs.isDirectory }
+            // A Linux installed before the tools came with it gets them now, once.
+            if (linux != null) runCatching { prepareRuntimes(linux) }
             for (s in _servers.value.filter { it.enabledIn.isNotEmpty() }) {
                 if (s.local && linux == null) continue
                 runCatching { connect(s, if (s.local) linux else null) }
             }
             val failed = _servers.value.count { statusOf(it) is Status.Failed }
             AppLog.i(TAG, "Connected at start: ${_servers.value.size - failed} ready, $failed failed")
+        }
+    }
+
+    /**
+     * Starts the connectors on in [scope] in [env] in the background, without waiting: a
+     * project's Linux runs its own copies, started when the project is opened so they are
+     * ready by the first message.
+     */
+    fun warmUp(scope: String, env: LinuxEnv.Env?) {
+        val servers = enabledFor(scope).filter { s -> (_status.value[keyOf(s, env)] !is Status.Ready) && !(s.local && env == null) }
+        if (servers.isEmpty()) return
+        AppLog.i(TAG, "Starting ${servers.joinToString { it.name }} for $scope in ${env?.key ?: "no Linux"} ahead of use")
+        servers.forEach { s -> checks.launch { runCatching { connect(s, if (s.local) env else null) } } }
+    }
+
+    /**
+     * Installs what local connectors run on (Node.js 20+, uv) in [env] if missing, so a
+     * connector added later starts in seconds. [onLine] hears which one is being installed.
+     */
+    suspend fun prepareRuntimes(env: LinuxEnv.Env, onLine: (String) -> Unit = {}) {
+        for (runtime in McpCatalog.Runtime.values()) {
+            if (shell(env, McpCatalog.checkOf(runtime), 30)) continue
+            onLine("Installing ${runtime.label} for connectors")
+            val started = System.currentTimeMillis()
+            shell(env, McpCatalog.setupOf(runtime), 900)
+            val ok = shell(env, McpCatalog.checkOf(runtime), 30)
+            AppLog.log(if (ok) "I" else "W", TAG, "${runtime.label} ${if (ok) "installed" else "could not be installed"} in ${env.key} in ${System.currentTimeMillis() - started} ms")
         }
     }
 

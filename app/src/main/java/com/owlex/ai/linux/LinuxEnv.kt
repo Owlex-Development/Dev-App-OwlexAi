@@ -172,6 +172,10 @@ object LinuxEnv {
                 deleteTree(rootfs)
                 if (!staging.renameTo(rootfs)) error("Could not move the files into place")
                 markerOf(d).writeText(d.id)
+                // What connectors run on comes with the Linux: adding one later takes seconds.
+                set(d, State.Installing("Installing tools for connectors", 0, 0))
+                runCatching { com.owlex.ai.mcp.Mcp.prepareRuntimes(envOf(d)) { line -> set(d, State.Installing(line, 0, 0)) } }
+                    .onFailure { AppLog.w(TAG, "${d.id}: tools for connectors not installed: ${it.message}") }
                 set(d, State.Installed)
                 if (_selected.value == null) select(d.id)
                 AppLog.i(TAG, "${d.id} installed")

@@ -82,6 +82,11 @@ object Projects {
         return LinuxEnv.Env("project-${project.id}", distro, rootfsOf(project.id), project.name)
     }
 
+    /** The project was opened: its connectors start in its Linux now, so they are ready by the first message. */
+    fun opened(project: Project) {
+        envOf(project)?.let { com.owlex.ai.mcp.Mcp.warmUp("project-${project.id}", it) }
+    }
+
     /** The project's conversation, read from its folder the first time. */
     fun chatOf(project: Project): ChatController = chats.getOrPut(project.id) {
         ChatController(

@@ -122,6 +122,7 @@ fun ProjectsScreen(onBack: () -> Unit, onOpenProject: (String) -> Unit, onOpenLi
 @Composable
 private fun ProjectRow(project: Project, state: Projects.State?, onClick: () -> Unit) {
     val chat = remember(project.id) { Projects.chatOf(project) }
+    androidx.compose.runtime.LaunchedEffect(project.id) { Projects.opened(project) }
     val subtitle = when (state) {
         is Projects.State.Creating -> "Setting up ${project.distro?.name ?: "Linux"}… ${state.files} files"
         is Projects.State.Failed -> "Linux could not be set up"
