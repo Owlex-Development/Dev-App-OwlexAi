@@ -373,8 +373,9 @@ class ChatController(
                     val functions = if (native) declarations(tools, withTasks = listAllowed) else null
                     val prompt = toolsPrompt + questionsPrompt(native) + if (listAllowed) "" else
                         "\n\nThe task list is already shown and cannot be sent now. Do the task in progress itself: run a command or call a tool for it."
+                    // A task-list update does not end the reply: it comes with the step's own call, in one request.
                     val stopWhen = { text: String ->
-                        (linux != null && RUN_BLOCK.containsMatchIn(text)) || MCP_BLOCK.containsMatchIn(text) || ASK_BLOCK.containsMatchIn(text) || TASKS_BLOCK.containsMatchIn(text)
+                        (linux != null && RUN_BLOCK.containsMatchIn(text)) || MCP_BLOCK.findAll(text).any { !isTasksCall(it) } || ASK_BLOCK.containsMatchIn(text)
                     }
                     val onText = { text: String ->
                         latest.set(text)
@@ -430,24 +431,32 @@ class ChatController(
                             Gemini.generate(other.id, history(other.id, prompt), Gemini.temperature(), stopWhen, onText, onWait)
                         }
                     }
-                    val written = latest.get()
+                    val raw = latest.get()
+                    // Task-list updates are taken out of the reply: the newest one is kept, and the step
+                    // that came with it (if any) is done in this same turn.
+                    val listBlocks = (TASKS_BLOCK.findAll(raw) + MCP_BLOCK.findAll(raw).filter(::isTasksCall)).sortedBy { it.range.first }.toList()
+                    val firstOther = listOfNotNull(
+                        if (linux != null) RUN_BLOCK.find(raw) else null, MCP_BLOCK.findAll(raw).firstOrNull { !isTasksCall(it) }, ASK_BLOCK.find(raw)
+                    ).minOfOrNull { it.range.first }
+                    val newList = listBlocks.lastOrNull { firstOther == null || it.range.first < firstOther }
+                    var written = raw
+                    for (b in listBlocks.reversed()) written = written.removeRange(b.range)
+                    written = written.replace(Regex("\n{3,}"), "\n\n")
                     val more = step < MAX_COMMANDS
                     val run = if (linux != null && more) RUN_BLOCK.find(written) else null
                     val useTool = if (more) MCP_BLOCK.find(written) else null
                     val question = if (more) ASK_BLOCK.find(written) else null
-                    val taskList = TASKS_BLOCK.find(written)
                     // The first block wins; what follows it is made up.
-                    val block = listOfNotNull(run, useTool, question, taskList).minByOrNull { it.range.first }
+                    val block = listOfNotNull(run, useTool, question).minByOrNull { it.range.first }
                     val command = run?.takeIf { it === block }
-                    // The task list is not part of what Owly says: it shows above the input.
-                    val tasksCall = block != null && (block === taskList ||
-                        (block === useTool && runCatching { JSONObject(useTool.groupValues[1].trim()).optString("tool") }.getOrNull() == TASKS_TOOL))
-                    val shown = block?.let { if (tasksCall) written.substring(0, it.range.first).trimEnd() else written.substring(0, it.range.last + 1) } ?: written
+                    val shown = (block?.let { written.substring(0, it.range.last + 1) } ?: written).trim()
                     update(replyId) { it.copy(text = shown, streaming = false, stats = "${used.name} · $stats", status = null) }
                     AppLog.i("Chat", "$name · Owly (${used.id}): $shown")
-                    if (tasksCall) {
-                        val args = runCatching { JSONObject(block!!.groupValues[1].trim()) }.getOrNull() ?: JSONObject()
-                        updateTasks(args.optJSONObject("arguments") ?: args, listOnly)
+                    if (newList != null) {
+                        val args = runCatching { JSONObject(newList.groupValues[1].trim()) }.getOrNull() ?: JSONObject()
+                        updateTasks(args.optJSONObject("arguments") ?: args, listOnly, withStep = block != null)
+                    }
+                    if (block == null && newList != null) {
                         listOnly++
                         if (listOnly >= 5) {
                             AppLog.w(TAG, "$name: only task-list updates $listOnly times in a row; stopping")
@@ -582,6 +591,10 @@ class ChatController(
     private var doneNow = 0
     private var refusedNow = 0
 
+    /** A ```mcp block that only updates the task list. */
+    private fun isTasksCall(m: MatchResult): Boolean =
+        runCatching { JSONObject(m.groupValues[1].trim()).optString("tool") }.getOrNull() == TASKS_TOOL
+
     /** A tool call's arguments, shortened: long values (a whole file's content) are cut. */
     private fun shortArgs(json: String): String = runCatching {
         val o = JSONObject(json)
@@ -632,7 +645,8 @@ class ChatController(
         } + " Ask only when it really helps; up to 4 questions at a time, 2 to 4 short suggestions each." +
             "\n\nFor work of several steps (writing files, checking, running, fixing…), keep a short task list the user sees above " +
             "the input: " + (if (native) "call $TASKS_TOOL" else "write a fenced block marked tasks holding the JSON") +
-            " with the whole list each time, {\"tasks\": [{\"title\": \"Write index.html\", \"status\": \"in_progress\"}, " +
+            " with the whole list each time, in the same reply as the step's own command or tool call (both at once; " +
+            "never the list alone, each reply is a request of the user's limited quota), {\"tasks\": [{\"title\": \"Write index.html\", \"status\": \"in_progress\"}, " +
             "{\"title\": \"Run the server\", \"status\": \"pending\"}]}. Status is pending, in_progress, done or failed; one task " +
             "in_progress at a time; update it as each step starts and ends. Not for a simple answer. Mark a task done only " +
             "after a command or tool for it really succeeded.\n\nBe truthful about what you did: never say you created, " +
@@ -643,7 +657,7 @@ class ChatController(
      * Keeps Owly's new task list ([args]: {"tasks": [...]}), shown above the input. False when it is the
      * same list as before (or empty): then Owly is told plainly to do the work, not send the list again.
      */
-    private fun updateTasks(args: JSONObject, inARow: Int): Boolean {
+    private fun updateTasks(args: JSONObject, inARow: Int, withStep: Boolean = false): Boolean {
         val list = args.optJSONArray("tasks") ?: JSONArray()
         val clean = JSONArray()
         for (i in 0 until minOf(list.length(), 30)) {
@@ -663,6 +677,7 @@ class ChatController(
                 ?.let { clean.getJSONObject(it).getString("title") }
         val next = if (now != null) "Now do \"$now\" itself: run a command or call a tool for it." else "Now give the user your answer."
         val text = when {
+            withStep -> "Task list updated ($done of ${clean.length()} done) and shown to the user."
             clean.length() == 0 -> "The task list you sent was empty, so nothing changed. $next"
             same -> "The task list did not change and is already shown to the user. Do not send it again until a task's status changes. $next" +
                 if (inARow >= 2) " This is the last time: if you only send the list again, the work stops." else ""
