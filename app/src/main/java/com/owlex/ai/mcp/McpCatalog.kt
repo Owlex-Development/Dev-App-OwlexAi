@@ -257,7 +257,19 @@ object McpCatalog {
 
     /** Playwright's Chromium, the version Playwright's connector uses, with what it needs from apt. */
     const val PLAYWRIGHT = "1.66.0-alpha-2026-12-10"
-    const val CHROMIUM_SETUP = "npx -y playwright@$PLAYWRIGHT install --with-deps chromium"
-    const val CHROMIUM_CHECK = "ls -d /root/.cache/ms-playwright/chromium-* >/dev/null 2>&1"
+    /** A broken or half-installed Chromium goes first, so it is downloaded whole again. */
+    const val CHROMIUM_SETUP = "rm -rf /root/.cache/ms-playwright/chromium-* /root/.cache/ms-playwright/chromium_headless_shell-*; " +
+        "npx -y playwright@$PLAYWRIGHT install --with-deps chromium"
+    private const val CHROME = "C=\$(ls -d /root/.cache/ms-playwright/chromium-*/chrome-linux*/chrome 2>/dev/null | head -n 1); "
+    /**
+     * Chromium is there and really opens a page (a folder alone is not enough: a damaged one
+     * stopped with "Error loading V8 startup snapshot file"). Checked once, then marked.
+     */
+    const val CHROMIUM_CHECK = CHROME + "[ -n \"\$C\" ] && { [ -f \"\${C%/*}/.owly-works\" ] || { [ -s \"\${C%/*}/v8_context_snapshot.bin\" ] && " +
+        "timeout 120 \"\$C\" --headless --no-sandbox --disable-gpu --dump-dom 'data:text/html,<p>owly-ok</p>' 2>/dev/null | grep -q owly-ok && " +
+        "touch \"\${C%/*}/.owly-works\"; }; }"
+    /** Why Chromium does not start: its last lines, for the log. */
+    const val CHROMIUM_WHY = CHROME + "[ -n \"\$C\" ] || { echo 'no chrome'; exit 0; }; ls -l \"\${C%/*}/v8_context_snapshot.bin\" 2>&1; " +
+        "timeout 120 \"\$C\" --headless --no-sandbox --disable-gpu --dump-dom 'data:text/html,<p>x</p>' 2>&1 | grep -v -e dbus -e 'unrecognized flag' | tail -n 6"
     const val CHROMIUM_VERSION = "ls -d /root/.cache/ms-playwright/chromium-* 2>/dev/null | head -n 1 | sed 's/.*chromium-/build /'"
 }

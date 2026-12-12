@@ -148,7 +148,7 @@ object Mcp {
         if (!shell(env, McpCatalog.checkOf(runtime), 30)) null else output(env, McpCatalog.versionOf(runtime))?.removePrefix("Python ")?.removePrefix("uv ")?.substringBefore(" (")
 
     suspend fun chromiumVersion(env: LinuxEnv.Env): String? =
-        if (!shell(env, McpCatalog.CHROMIUM_CHECK, 30)) null else output(env, McpCatalog.CHROMIUM_VERSION)
+        if (!shell(env, McpCatalog.CHROMIUM_CHECK, 150)) null else output(env, McpCatalog.CHROMIUM_VERSION)
 
     /** Installs [runtime] again from the start in [env]. True when it works afterwards. */
     suspend fun reinstall(env: LinuxEnv.Env, runtime: McpCatalog.Runtime, onLine: (String) -> Unit = {}): Boolean {
@@ -162,13 +162,20 @@ object Mcp {
         return ok
     }
 
+    /** What Chromium says when it does not start, for the log. */
+    private suspend fun chromiumWhy(env: LinuxEnv.Env): String {
+        val tail = ArrayDeque<String>()
+        shell(env, McpCatalog.CHROMIUM_WHY, 150, tail = tail)
+        return "; Chromium says: " + synchronized(tail) { tail.toList().takeLast(8).joinToString(" | ") }.take(800)
+    }
+
     suspend fun installChromium(env: LinuxEnv.Env, onLine: (String) -> Unit = {}): Boolean {
         AppLog.i(TAG, "Installing Chromium in ${env.key}")
         val tail = ArrayDeque<String>()
         shell(env, McpCatalog.CHROMIUM_SETUP, 1800, tail = tail, onLine = onLine)
-        val ok = shell(env, McpCatalog.CHROMIUM_CHECK, 30)
+        val ok = shell(env, McpCatalog.CHROMIUM_CHECK, 150)
         AppLog.log(if (ok) "I" else "W", TAG, "Chromium ${if (ok) "installed" else "could not be installed"} in ${env.key}" +
-            if (ok) "" else ": " + synchronized(tail) { tail.joinToString(" | ") }.take(600))
+            if (ok) "" else ": " + synchronized(tail) { tail.joinToString(" | ") }.take(600) + chromiumWhy(env))
         return ok
     }
 
@@ -346,12 +353,15 @@ object Mcp {
             }
         }
         // Playwright needs its browser: Chromium, installed once in this Linux.
-        if (server.id == "playwright" && !shell(env, McpCatalog.CHROMIUM_CHECK, 30)) {
+        if (server.id == "playwright" && !shell(env, McpCatalog.CHROMIUM_CHECK, 150)) {
             say("Installing Chromium in ${env.distro.name}…")
             AppLog.i(TAG, "Installing Chromium in ${env.key} for ${server.name}")
             consoleLine(server.id, "# Installing Chromium (about 150 MB)")
             shell(env, McpCatalog.CHROMIUM_SETUP, 1800, log = server.id)
-            if (!shell(env, McpCatalog.CHROMIUM_CHECK, 30)) throw McpError("Could not install Chromium in ${env.distro.name}")
+            if (!shell(env, McpCatalog.CHROMIUM_CHECK, 150)) {
+                AppLog.w(TAG, "Chromium does not start in ${env.key}" + chromiumWhy(env))
+                throw McpError("Chromium does not start in ${env.distro.name}")
+            }
         }
         say("Starting ${server.name}…")
         // A catalog connector starts with the catalog's current command: one fixed in an update
