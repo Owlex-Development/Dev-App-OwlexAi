@@ -238,7 +238,7 @@ class ChatController(
         val inLinux = linux() != null
         val turns = messages.filter { !it.note && !it.streaming }.map {
             when {
-                it.tool && it.tasks != null -> Turn("user", it.text)
+                it.tool && it.tasks != null -> Turn("user", "(A note from the app, not to be repeated in your words: ${it.text})")
                 it.tool && it.questions != null -> Turn("user", "The user's answers to your questions:\n" + it.text)
                 // What Owly called is said with its result: its own call is not shown back to it (it would
                 // copy it as text), and without it the model forgot it had already done the step and did it again.
@@ -392,7 +392,7 @@ class ChatController(
                     val listAllowed = listOnly < 2
                     val canAdd = suggestable()
                     val functions = if (native) declarations(tools, withTasks = listAllowed, withFiles = linux != null).apply { if (canAdd.isNotEmpty()) put(suggestDeclaration(canAdd)) } else null
-                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + (if (linux != null) FileTools.prompt(native) else "") + if (listAllowed) "" else
+                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + (if (linux != null) FileTools.prompt(native) else NO_LINUX_PROMPT) + if (listAllowed) "" else
                         "\n\nThe task list is already shown and cannot be sent now. Do the task in progress itself: run a command or call a tool for it."
                     // A task-list update does not end the reply: it comes with the step's own call, in one request.
                     val stopWhen = { text: String ->
@@ -463,7 +463,8 @@ class ChatController(
                     val newList = listBlocks.lastOrNull { firstOther == null || it.range.first < firstOther }
                     var written = raw
                     for (b in listBlocks.reversed()) written = written.removeRange(b.range)
-                    written = written.replace(Regex("\n{3,}"), "\n\n")
+                    // The app's own notes, copied by the model into its words: taken out.
+                    written = APP_ECHO.replace(written, "").replace(Regex("\n{3,}"), "\n\n")
                     // A shell command sent as a tool ("run", "bash"…) is run as a command.
                     if (linux != null) written = MCP_BLOCK.replace(written) { m -> shellCallOf(m.groupValues[1], tools)?.let { "```run\n$it\n```" } ?: m.value }
                     val more = step < MAX_COMMANDS
@@ -1174,6 +1175,20 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
 }
 
 /** The system prompt of every chat that is not in a project. */
+/** The app's notes about the task list, which some models copy into their answer as if said by them. */
+internal val APP_ECHO = Regex(
+    """(?:Task list updated \(\d+ of \d+ done\) and shown to the user\.|The task list (?:did not change and is already shown to the user|you sent was empty, so nothing changed)\.(?: Do not send it again until a task's status changes\.)?)""" +
+        """(?: Now (?:do "[^"\n]*" itself: run a command or call a tool for it|give the user your answer)\.)?(?: This is the last time[^\n]*?stops\.)?[ \t]*\n?"""
+)
+
+/** For a conversation without a Linux: what Owly cannot do there, so it never says it did. */
+internal const val NO_LINUX_PROMPT =
+    "\n\nIn this conversation you have no Linux: you cannot run commands, create or save files, install packages, " +
+        "or start servers or apps, and nothing of yours runs on localhost. Your only actions are the tools listed here. " +
+        "For work that needs files or a running app, give the code in your answer and tell the user that in a project " +
+        "(menu → New project) you can build and run it in its own Linux. Never offer to run or start something here, " +
+        "and never say you built, saved, ran or tested anything unless a tool of yours did it and succeeded."
+
 internal const val CHAT_PROMPT =
     "You are Owly, a helpful assistant in the OwlexAi app. Answer in the language the user writes in. " +
         "Be clear and concise. Format answers with Markdown when it helps: headings, lists, tables, " +

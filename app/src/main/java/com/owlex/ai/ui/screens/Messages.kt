@@ -245,7 +245,7 @@ internal fun Conversation(
  * out, and so is a fence still being written ("``", "```m"), so no block flashes up and goes.
  */
 private fun shownText(text: String): String {
-    var t = TASK_LIST.replace(text, "")
+    var t = com.owlex.ai.llm.APP_ECHO.replace(TASK_LIST.replace(text, ""), "")
     val at = listOf(t.indexOf("```run"), t.indexOf("```mcp"), t.indexOf("```ask"), t.indexOf("```tasks")).filter { it >= 0 }.minOrNull()
     if (at != null) t = t.substring(0, at)
     PARTIAL_FENCE.find(t)?.let { m -> if (STEP_FENCES.any { it.startsWith(m.groupValues[2]) }) t = t.substring(0, m.range.first) }
@@ -513,7 +513,8 @@ private fun summary(tools: List<ChatMessage>): String {
     var changed = 0; var read = 0
     tools.filter { it.mcpTool in com.owlex.ai.llm.FileTools.NAMES }.forEach { if (it.mcpTool in com.owlex.ai.llm.FileTools.CHANGES) changed++ else read++ }
     files += changed
-    tools.filter { it.mcpTool == null && it.questions == null }.forEach {
+    // Commands only: the task list's own entries are not steps.
+    tools.filter { it.mcpTool == null && it.questions == null && it.command != null }.forEach {
         when (actionOf(it.command.orEmpty())) {
             is Action.WriteFile -> files++
             is Action.MakeDir -> folders++
