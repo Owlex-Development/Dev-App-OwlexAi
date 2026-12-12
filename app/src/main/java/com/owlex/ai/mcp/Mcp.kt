@@ -351,13 +351,15 @@ object Mcp {
     /** The line of a long error that says what went wrong ("AttributeError: …"), not the whole trace. */
     fun shortReason(message: String?): String {
         val lines = message.orEmpty().lines().map { it.trim() }.filter { it.isNotEmpty() && it.any(Char::isLetter) }
+            // npm's closing lines say where its log is, not what went wrong.
+            .filterNot { Regex("""A complete log of this run|behind a proxy|npm help|^npm error\s*[}{]?$|^at |npm error\s+at """).containsMatchIn(it) }
         val line = lines.lastOrNull { Regex("""(Error|Exception|error:|ERR!|not found|denied|refused|timed out|Could not|failed)""", RegexOption.IGNORE_CASE).containsMatchIn(it) }
             ?: lines.lastOrNull() ?: "Unknown error"
         return if (line.length > 180) line.take(180) + "…" else line
     }
 
     private fun isLinuxProblem(message: String) =
-        Regex("""Could not install|Needs a Linux|Temporary failure in name resolution|Network is unreachable|No space left""", RegexOption.IGNORE_CASE).containsMatchIn(message)
+        Regex("""Could not install|Needs a Linux|Temporary failure in name resolution|getaddrinfo|ENOTFOUND|EAI_AGAIN|ETIMEDOUT|ECONNRESET|Network is unreachable|No space left""", RegexOption.IGNORE_CASE).containsMatchIn(message)
 
     /** Removes what [server]'s program downloaded in [env], so its next start fetches it whole again. */
     private suspend fun cleanCacheOf(server: McpServer, env: LinuxEnv.Env) {
@@ -408,12 +410,12 @@ object Mcp {
     }
 
     private fun readBroken(): Map<String, String> {
-        // Those put aside by 1.0.81 failed because of broken copies of Linux, not by their own fault:
+        // Those put aside before 1.0.84 failed because of the Linux (broken copies, Node lookups on Alpine), not by their own fault:
         // they get another chance, back where they were.
-        if (!brokenPrefs.getBoolean("|v2", false)) {
+        if (!brokenPrefs.getBoolean("|v3", false)) {
             val was = brokenPrefs.all.filterKeys { it.endsWith("|was") }
             _servers.update { list -> list.map { s -> (was["${s.id}|was"] as? Set<*>)?.filterIsInstance<String>()?.let { s.copy(enabledIn = s.enabledIn + it) } ?: s } }
-            brokenPrefs.edit().clear().putBoolean("|v2", true).apply()
+            brokenPrefs.edit().clear().putBoolean("|v3", true).apply()
             if (was.isNotEmpty()) save()
             return emptyMap()
         }

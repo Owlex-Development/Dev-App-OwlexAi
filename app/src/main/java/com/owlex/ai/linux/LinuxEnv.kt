@@ -476,12 +476,32 @@ object LinuxEnv {
         }.onFailure { AppLog.w(TAG, "Could not name the app's groups in ${env.key}: ${it.message}") }
     }
 
+    private val nodeFixed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
+
+    /**
+     * On musl (Alpine), Node's lookups ask for "addresses this machine can use" (ADDRCONFIG),
+     * which musl tests with sockets proot on Android refuses: every npm download then fails with
+     * "getaddrinfo ECONNREFUSED". A small preload drops that flag; the login shell loads it for Node.
+     */
+    private fun fixNodeDns(env: Env) {
+        if (!nodeFixed.add(env.key)) return
+        runCatching {
+            File(env.rootfs, "root/.owly").apply { mkdirs() }.resolve("dns.js").writeText(NODE_DNS_FIX)
+            File(env.rootfs, "etc/profile.d").apply { mkdirs() }.resolve("owly-node.sh").writeText(
+                "[ -f /root/.owly/dns.js ] && case \"\${NODE_OPTIONS:-}\" in *owly*) ;; *) export NODE_OPTIONS=\"--require=/root/.owly/dns.js \${NODE_OPTIONS:-}\";; esac\n"
+            )
+        }.onFailure { AppLog.w(TAG, "Could not add the Node lookup fix in ${env.key}: ${it.message}") }
+    }
+
+    private const val NODE_DNS_FIX = "const dns=require(\"dns\");const A=dns.ADDRCONFIG;const fix=o=>{o=typeof o===\"number\"?{family:o}:Object.assign({},o);o.hints=(o.hints||0)&~A;return o;};\nconst l=dns.lookup;dns.lookup=function(h,o,cb){if(typeof o===\"function\"){cb=o;o={};}return l.call(dns,h,fix(o),cb);};\nconst p=dns.promises,pl=p.lookup;p.lookup=function(h,o){return pl.call(p,h,fix(o));};\n"
+
     /** proot's arguments to run [command] (argv) inside [env], as root, in /root. */
     fun prootArgs(env: Env, command: List<String>, term: String = "xterm-256color"): List<String> {
         val rootfs = env.rootfs.path
         // Only the devices programs need: not the whole /dev, which holds the phone's own
         // (binder, sockets of Android's services).
         knowGroups(env)
+        fixNodeDns(env)
         // A device the app cannot open (on some phones /dev/full) is left out: proot would warn.
         val devices = listOf("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx", "/dev/pts")
             .filter { File(it).canRead() }

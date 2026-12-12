@@ -447,6 +447,8 @@ class ChatController(
                     var written = raw
                     for (b in listBlocks.reversed()) written = written.removeRange(b.range)
                     written = written.replace(Regex("\n{3,}"), "\n\n")
+                    // A shell command sent as a tool ("run", "bash"…) is run as a command.
+                    if (linux != null) written = MCP_BLOCK.replace(written) { m -> shellCallOf(m.groupValues[1], tools)?.let { "```run\n$it\n```" } ?: m.value }
                     val more = step < MAX_COMMANDS
                     val run = if (linux != null && more) RUN_BLOCK.find(written) else null
                     val useTool = if (more) MCP_BLOCK.find(written) else null
@@ -1011,6 +1013,17 @@ private val SLOW = Regex("""\b(apt|apt-get|aptitude|dpkg|apk|pip3?|npm|npx|yarn|
 internal fun idleFor(script: String): Long = if (SLOW.containsMatchIn(script)) 300 else 60
 
 /** Tells the model about the project's Linux. */
+/** The command of a tool call that is really a shell command ({"tool":"run","arguments":{"command":…}}), if it is one. */
+private fun shellCallOf(json: String, tools: List<Mcp.Offered>): String? {
+    val o = runCatching { JSONObject(json.trim()) }.getOrNull() ?: return null
+    val name = o.optString("tool").ifEmpty { o.optString("name") }
+    if (tools.any { it.fullName == name }) return null
+    val short = name.substringAfterLast('.').substringAfterLast(':').lowercase()
+    if (short !in setOf("run", "bash", "shell", "sh", "terminal", "exec", "execute", "run_command", "execute_command", "run_shell", "shell_command", "command")) return null
+    val args = o.optJSONObject("arguments") ?: o.optJSONObject("args") ?: return null
+    return listOf("command", "code", "cmd", "script").firstNotNullOfOrNull { k -> args.optString(k).takeIf { it.isNotBlank() } }
+}
+
 internal fun linuxPrompt(env: LinuxEnv.Env): String {
     val d = env.distro
     return "\n\nYou have full control of a real ${d.name} Linux system running on this phone (ARM64, " +
@@ -1032,8 +1045,8 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
         "Web servers: listen on 0.0.0.0, port ${LinuxEnv.portOf(env)} (also in the variable PORT) unless the user asks for another; " +
         "the user opens them in this project's own Browser, which shows only this Linux's servers; give the address as a link like http://localhost:${LinuxEnv.portOf(env)}/ and it opens there. " +
         "This Linux is isolated: it cannot see or reach other projects, the phone or its local network, only the public " +
-        "internet, and nothing outside can reach it. Pages it serves cannot load anything from the internet in the Browser, " +
-        "so put CSS, scripts and fonts in the project instead of using CDNs. " +
+        "internet, and nothing outside can reach it. Pages it serves cannot call other sites from the Browser, " +
+        "but scripts, styles and fonts from public CDNs (jsdelivr, unpkg, cdnjs, Tailwind, Google Fonts) do load; fetch other data in the server. " +
         "Keep going until the task is really done and checked; do not stop halfway or ask the user to run commands you can run. " +
         "When you finish, tell the user in a few lines what you did, where the files are and how to use it. " +
         "Each command costs one request of a small daily free allowance, so combine steps into one command where you can. " +
