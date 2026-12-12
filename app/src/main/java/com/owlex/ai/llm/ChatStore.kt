@@ -16,6 +16,7 @@ internal object ChatStore {
                 fromUser = o.optBoolean("user"),
                 text = o.optString("text"),
                 note = o.optBoolean("note"),
+                failed = o.optBoolean("failed"),
                 stats = o.optString("stats").ifEmpty { null },
                 tool = o.optBoolean("tool"),
                 command = o.optString("command").ifEmpty { null },
@@ -44,6 +45,7 @@ internal object ChatStore {
                 if (m.fromUser) put("user", true)
                 put("text", m.text)
                 if (m.note) put("note", true)
+                if (m.failed) put("failed", true)
                 m.stats?.let { put("stats", it) }
                 if (m.tool) put("tool", true)
                 m.command?.let { put("command", it) }

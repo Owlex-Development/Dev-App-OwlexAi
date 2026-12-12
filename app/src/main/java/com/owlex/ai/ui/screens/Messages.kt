@@ -92,31 +92,28 @@ import com.owlex.ai.ui.theme.OwlexRadius
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.BoxWithConstraints
 
-/** What the list shows: the user's messages, replies, and the work between them. */
+/** What the list shows: the user's messages, and one answer after each. */
 private sealed interface Item {
     val key: Any
 
     class User(val message: ChatMessage) : Item { override val key: Any = message.id }
 
-    class Reply(
-        val message: ChatMessage,
-        val showActions: Boolean,
+    /**
+     * Everything Owly did for one message of the user's, in one place and in order: its words,
+     * the commands and tools between them, notes. Its buttons come once, when it is all done.
+     */
+    class Answer(
+        val messages: List<ChatMessage>,
+        val running: Boolean,
+        val isLast: Boolean,
         val canRegenerate: Boolean,
-        val fullText: String,
         /** The first message of this answer: writing it again starts there. */
-        val answerStart: Long
-    ) : Item { override val key: Any = message.id }
-
-    /** The steps of one answer, before its final text: what it said and the commands it ran. */
-    class Activity(val steps: List<ChatMessage>, val running: Boolean) : Item {
-        override val key: Any = "activity-" + steps.first().id
-    }
+        val answerStart: Long,
+        override val key: Any
+    ) : Item
 }
 
-/**
- * Groups each answer the way Claude's app does: the commands and the words between them
- * fold into one line that opens on a tap; the final text stays on the page.
- */
+/** Groups each answer as one: the steps stay where they happened, between its words. */
 private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
     val out = mutableListOf<Item>()
     var i = 0
@@ -125,31 +122,18 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
         if (m.fromUser) { out += Item.User(m); i++; continue }
         var end = i
         while (end < messages.size && !messages[end].fromUser) end++
-        val answer = messages.subList(i, end)
-        val isLastAnswer = end == messages.size
-        // A step is a command, or a reply that asked for one (its command row comes next).
-        val lastStep = answer.indexOfLast { it.tool || (!it.note && (it.text.contains("```run") || it.text.contains("```mcp") || it.text.contains("```ask"))) }
-        if (lastStep >= 0) {
-            val steps = answer.subList(0, lastStep + 1).filter { !it.note }
-            if (steps.isNotEmpty()) {
-                val running = isLastAnswer && busy && answer.drop(lastStep + 1).none { !it.tool && it.text.isNotBlank() }
-                out += Item.Activity(steps, running)
-            }
-        }
-        val full = answer.filter { !it.tool && !it.note }.joinToString("\n\n") { shownText(it.text) }.trim()
-        // After a command, the line above already shows that Owly is working: no second "Working".
-        val rest = (answer.drop(lastStep + 1) + answer.subList(0, lastStep + 1).filter { it.note })
-            .filterNot { lastStep >= 0 && it.streaming && shownText(it.text).isBlank() }
-        rest.forEachIndexed { k, r ->
-            out += Item.Reply(
-                r,
-                showActions = k == rest.lastIndex,
-                canRegenerate = k == rest.lastIndex && !busy && !answer.first().note,
-                fullText = full,
-                answerStart = answer.first().id
-            )
-        }
+        val answer = messages.subList(i, end).toList()
+        val isLast = end == messages.size
+        // Keyed by the user's message before it: the answer's own first message can go (an empty
+        // reply is removed at the end), and the row must not be made again when it does.
+        val key = "answer-" + (if (i > 0) messages[i - 1].id else answer.first().id)
+        out += Item.Answer(answer, running = isLast && busy, isLast = isLast, canRegenerate = isLast && !busy && !answer.first().note,
+            answerStart = answer.first().id, key = key)
         i = end
+    }
+    // While Owly starts, before its first message exists: its answer is already there.
+    if (busy && messages.lastOrNull()?.fromUser == true) {
+        out += Item.Answer(emptyList(), running = true, isLast = true, canRegenerate = false, answerStart = 0L, key = "answer-" + messages.last().id)
     }
     return out
 }
@@ -158,6 +142,7 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
 @Composable
 internal fun Conversation(
     messages: List<ChatMessage>, busy: Boolean, onRegenerate: (fromId: Long) -> Unit, onOpenCode: (() -> Unit)? = null,
+    onRetry: () -> Unit = {},
     onAnswer: (id: Long, answer: com.owlex.ai.llm.ChatController.Answer) -> Unit = { _, _ -> },
     onAnswerQuestions: (id: Long, answers: String?) -> Unit = { _, _ -> }
 ) {
@@ -203,13 +188,11 @@ internal fun Conversation(
         items(rows, key = { it.key }) { item ->
             when (item) {
                 is Item.User -> UserMessage(item.message)
-                is Item.Activity -> Activity(item.steps, item.running, onOpenCode, onOpened = { following = false })
-                is Item.Reply -> AssistantMessage(
-                    item.message,
-                    showActions = item.showActions,
-                    canRegenerate = item.canRegenerate,
-                    fullText = { item.fullText },
-                    onRegenerate = { onRegenerate(item.answerStart) }
+                is Item.Answer -> AnswerView(
+                    item, onOpenCode,
+                    onRegenerate = { onRegenerate(item.answerStart) },
+                    onRetry = onRetry,
+                    onOpened = { following = false }
                 )
             }
         }
@@ -253,13 +236,25 @@ internal fun Conversation(
     }
 }
 
-/** A reply as shown: the ```run block it ends with is drawn as a command row instead. */
+/**
+ * A reply as shown: its words up to the first step (the ```run, ```mcp or ```ask block is drawn
+ * as a step instead, and what follows it was written before its result). Task lists are left
+ * out, and so is a fence still being written ("``", "```m"), so no block flashes up and goes.
+ */
 private fun shownText(text: String): String {
-    val at = listOf(text.indexOf("```run"), text.indexOf("```mcp"), text.indexOf("```ask")).filter { it >= 0 }.minOrNull() ?: -1
+    var t = TASK_LIST.replace(text, "")
+    val at = listOf(t.indexOf("```run"), t.indexOf("```mcp"), t.indexOf("```ask"), t.indexOf("```tasks")).filter { it >= 0 }.minOrNull()
+    if (at != null) t = t.substring(0, at)
+    PARTIAL_FENCE.find(t)?.let { m -> if (STEP_FENCES.any { it.startsWith(m.groupValues[2]) }) t = t.substring(0, m.range.first) }
     // What older versions put in a reply in place of a tool, and the model copied: not shown.
-    val clean = text.replace(Regex("""\[(?:called [^\]\n]{1,80}|asked the user)\]"""), "").trimEnd()
-    return if (at < 0) clean else text.substring(0, at).trimEnd()
+    return t.replace(Regex("""\[(?:called [^\]\n]{1,80}|asked the user)\]"""), "").replace(Regex("\n{3,}"), "\n\n").trimEnd()
 }
+
+/** A whole task list, as text or as a call: taken out of the words. */
+private val TASK_LIST = Regex("```(?:tasks[ \\t]*\\n[\\s\\S]*?|mcp[ \\t]*\\n\\s*\\{\\s*\"tool\"\\s*:\\s*\"update_tasks\"[\\s\\S]*?)\\n?```")
+/** The end of a reply that is the start of a fence: "`", "```", "```mc". */
+private val PARTIAL_FENCE = Regex("(^|\\n)[ \\t]*(`{1,3}[a-z]*)$")
+private val STEP_FENCES = listOf("```run", "```mcp", "```ask", "```tasks")
 
 /** The user's message: a grey bubble on the right, at most four fifths of the width. */
 @Composable
@@ -367,42 +362,99 @@ private fun UserBubble(text: String) {
 /** How many lines of a long message of the user's show before "Show more". */
 private const val USER_LINES = 8
 
+/** One part of an answer: some of its words, steps done one after the other, or a note. */
+private sealed interface Part {
+    class Words(val message: ChatMessage) : Part
+    class Steps(val steps: List<ChatMessage>) : Part
+    class Note(val message: ChatMessage) : Part
+}
+
+private fun partsOf(messages: List<ChatMessage>): List<Part> {
+    val out = mutableListOf<Part>()
+    val run = mutableListOf<ChatMessage>()
+    fun flush() { if (run.isNotEmpty()) { out += Part.Steps(run.toList()); run.clear() } }
+    for (m in messages) when {
+        m.note -> { flush(); out += Part.Note(m) }
+        m.tool -> run += m
+        else -> { flush(); out += Part.Words(m) }
+    }
+    flush()
+    return out
+}
+
 /**
- * Owly's answer: Markdown on the page, no bubble. Under the end of an answer, its model
- * and speed, then copy and write again (last answer only). Notes from the app are grey.
+ * Owly's answer, all of it in one place: its words as Markdown on the page (no bubble), the
+ * steps between them where they happened, and at the end, once everything is done, copy and
+ * write again, or "Try again" when it stopped on a problem.
  */
 @Composable
-private fun AssistantMessage(
-    message: ChatMessage,
-    showActions: Boolean,
-    canRegenerate: Boolean,
-    fullText: () -> String,
-    onRegenerate: () -> Unit
+private fun AnswerView(
+    item: Item.Answer,
+    onOpenCode: (() -> Unit)?,
+    onRegenerate: () -> Unit,
+    onRetry: () -> Unit,
+    onOpened: () -> Unit
 ) {
-    if (message.note) {
-        Text(message.text, Modifier.fillMaxWidth(), style = OwlexType.Body, color = OwlexColors.TextTertiary)
-        return
-    }
-
     val context = LocalContext.current
-    val shown = smoothText(message.id, shownText(message.text), message.streaming)
-    Column(Modifier.fillMaxWidth()) {
-        if (shown.isNotBlank()) SelectionContainer { MarkdownView(shown) }
-        if (message.streaming && (shown.isBlank() || message.text.contains("```run"))) {
-            if (shown.isNotBlank()) Spacer(Modifier.height(OwlexSpace.xs))
-            Working(message.status)
-        }
-        if (!message.streaming && showActions) {
-            Spacer(Modifier.height(OwlexSpace.xs))
-            Row(Modifier.offset(x = (-8).dp), verticalAlignment = Alignment.CenterVertically) {
-                ReplyAction(Iconsax.Copy, "Copy") {
-                    context.getSystemService(ClipboardManager::class.java)
-                        .setPrimaryClip(ClipData.newPlainText("Owly", fullText()))
-                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+    val parts = partsOf(item.messages)
+    val current = item.messages.lastOrNull()
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(OwlexSpace.sm)) {
+        parts.forEachIndexed { index, part ->
+            when (part) {
+                is Part.Words -> androidx.compose.runtime.key(part.message.id) { Words(part.message, onOpenCode) }
+                is Part.Note -> Text(part.message.text, Modifier.fillMaxWidth(), style = OwlexType.Body,
+                    color = if (part.message.failed) OwlexColors.Error else OwlexColors.TextTertiary)
+                is Part.Steps -> androidx.compose.runtime.key("steps-" + part.steps.first().id) {
+                    val live = item.running && index == parts.lastIndex
+                    // Many steps done fold into one line; those happening now stay open.
+                    if (!live && part.steps.size >= 3) Activity(part.steps, running = false, onOpenCode, onOpened)
+                    else Column(Modifier.fillMaxWidth()) {
+                        part.steps.forEachIndexed { k, step -> Step(step, isLast = k == part.steps.lastIndex, onOpenCode) }
+                    }
                 }
-                if (canRegenerate) ReplyAction(Iconsax.Refresh, "Write again", onRegenerate)
             }
         }
+        // Waiting for Google, or between steps: one line that says what is going on.
+        // (While words are on their way, the words' own place shows it.)
+        if (item.running && (current == null || !current.streaming || current.note)) Working()
+        if (!item.running && item.messages.isNotEmpty()) {
+            val failed = item.isLast && item.messages.last().failed
+            val words = item.messages.filter { !it.tool && !it.note }.joinToString("\n\n") { shownText(it.text) }.trim()
+            Row(Modifier.offset(x = if (failed) 0.dp else (-8).dp), verticalAlignment = Alignment.CenterVertically) {
+                if (failed) {
+                    Row(
+                        Modifier.clip(RoundedCornerShape(50)).background(OwlexColors.Fill).clickable(onClick = onRetry)
+                            .padding(horizontal = 14.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(Iconsax.Refresh, null, Modifier.size(16.dp), tint = OwlexColors.TextPrimary)
+                        Spacer(Modifier.width(6.dp))
+                        Text("Try again", style = OwlexType.Body, color = OwlexColors.TextPrimary)
+                    }
+                    Spacer(Modifier.width(OwlexSpace.xs))
+                }
+                if (words.isNotBlank()) ReplyAction(Iconsax.Copy, "Copy") {
+                    context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Owly", words))
+                    Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
+                }
+                if (item.canRegenerate && !failed) ReplyAction(Iconsax.Refresh, "Write again", onRegenerate)
+            }
+        }
+    }
+}
+
+/** Some of Owly's words, coming in at a steady pace; a file it is writing shows as it comes. */
+@Composable
+private fun Words(message: ChatMessage, onOpenCode: (() -> Unit)?) {
+    val shown = smoothText(message.id, shownText(message.text), message.streaming)
+    val live = if (message.streaming) remember(message.text) { liveWriteOf(message.text) } else null
+    if (shown.isBlank() && live == null) {
+        if (message.streaming) Working(message.status)
+        return
+    }
+    Column(Modifier.fillMaxWidth()) {
+        if (shown.isNotBlank()) SelectionContainer { MarkdownView(shown) }
+        if (live != null) LiveFile(message.id, live.first, live.second, message.cwd, onOpenCode)
     }
 }
 
@@ -778,12 +830,12 @@ private fun Working(status: String? = null) {
 /**
  * A reply's text as it is shown. What Google sends is kept by the app as it arrives, and
  * shown from there at a steady, calm pace that does not follow the jumps of the network:
- * it starts a moment late, so it has some in hand and does not stop and start, and only
- * goes a little faster when far behind. Replies already written when they appear show whole.
+ * it starts a moment late, so it has some in hand and does not stop and start. Words keep
+ * one pace (25 letters a second); only files catch up when far behind. Replies already written when they appear show whole.
  * [pace] is letters a second; files go faster than words.
  */
 @Composable
-private fun smoothText(id: Long, text: String, streaming: Boolean, pace: Float = 30f): String {
+private fun smoothText(id: Long, text: String, streaming: Boolean, pace: Float = 25f): String {
     val animate = remember(id) { streaming }
     if (!animate) return text
     var shown by remember(id) { mutableStateOf(Revealed.of(id)) }
@@ -803,8 +855,9 @@ private fun smoothText(id: Long, text: String, streaming: Boolean, pace: Float =
                 last = now
                 val left = target.length - shown
                 if (left > 0) {
-                    // Steady; a gentle push only when much is waiting, eased so it never jerks.
-                    val wanted = pace + maxOf(0f, left - pace * 12f) * 0.35f
+                    // Words: always the same pace, however much is waiting. A file being written
+                    // (a much faster pace) may catch up when far behind.
+                    val wanted = if (pace > 50f) pace + maxOf(0f, left - pace * 12f) * 0.35f else pace
                     speed += (wanted - speed) * minOf(1f, dt * 2f)
                     carry += speed * dt
                     val step = carry.toInt()

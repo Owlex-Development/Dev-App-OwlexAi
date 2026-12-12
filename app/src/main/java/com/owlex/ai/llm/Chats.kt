@@ -57,7 +57,9 @@ data class ChatMessage(
     /** Owly's task list at this point: a JSON list of {title, status}; not shown as a step. */
     val tasks: String? = null,
     /** For Owly's suggestion to add a connector: the catalog id (the step asks the user). */
-    val install: String? = null
+    val install: String? = null,
+    /** A note that the answer stopped on a problem: "Try again" goes on from there. */
+    val failed: Boolean = false
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -259,7 +261,9 @@ class ChatController(
         while (from < turns.size - 1 && turns[from].role != "user") from++
         val kept = turns.subList(from.coerceAtMost(maxOf(turns.size - 1, 0)), turns.size)
         val note = if (from > 0) listOf(Turn("user", "(Older messages of this chat were left out to save space.)")) else emptyList()
-        return listOf(Turn("system", systemPrompt() + tools)) + note + kept
+        // After "Try again" the last turn can be Owly's own: it is asked to go on.
+        val goOn = if (kept.lastOrNull()?.role == "assistant") listOf(Turn("user", "(Go on from where you stopped.)")) else emptyList()
+        return listOf(Turn("system", systemPrompt() + tools)) + note + kept + goOn
     }
 
     /** One part of what the next request sends, for the usage sheet. */
@@ -385,7 +389,7 @@ class ChatController(
                     val onText = { text: String ->
                         latest.set(text)
                         // Updates still queued after the reply ended must not undo its final text.
-                        scope.launch { update(replyId) { if (it.streaming) it.copy(text = text) else it } }
+                        scope.launch { update(replyId) { if (it.streaming) it.copy(text = text, status = null) else it } }
                         Unit
                     }
                     val onWait = { line: String? ->
@@ -413,13 +417,14 @@ class ChatController(
                             // Google's filter sometimes stops a harmless reply at its first word: once more,
                             // a little differently, then (without connectors) with another model.
                             AppLog.w(TAG, "$name: ${e.message}; asking once more")
-                            onText("")
+                            // What was written stays on the page until the new words come.
+                            latest.set(""); onWait("Trying again…")
                             try {
                                 ask(model, (Gemini.temperature() + 0.3f).coerceAtMost(1.2f))
                             } catch (again: Gemini.Blocked) {
                                 if (!switchModels) throw again
                                 AppLog.w(TAG, "$name: blocked again; asking another model")
-                                onText("")
+                                latest.set(""); onWait("Trying another model…")
                                 withOther(model, again) { other ->
                                     used = other
                                     Gemini.generate(other.id, history(other.id, prompt), Gemini.temperature(), stopWhen, onText, onWait)
@@ -467,6 +472,10 @@ class ChatController(
                         listOnly++
                         if (listOnly >= 5) {
                             AppLog.w(TAG, "$name: only task-list updates $listOnly times in a row; stopping")
+                            messages += ChatMessage(
+                                System.nanoTime(), fromUser = false, note = true, failed = true,
+                                text = "Owly stopped: it only kept updating the task list."
+                            )
                             break
                         }
                         continue
@@ -571,16 +580,15 @@ class ChatController(
                 }
             } catch (e: Gemini.Blocked) {
                 AppLog.w(TAG, "$name: blocked twice (${e.reason})")
-                messages.indices.reversed().firstOrNull { messages[it].streaming && !messages[it].tool }?.let { i -> messages[i] = messages[i].copy(text = "") }
                 messages += ChatMessage(
-                    System.nanoTime(), fromUser = false, note = true,
+                    System.nanoTime(), fromUser = false, note = true, failed = true,
                     text = "Google's safety filter stopped this reply. Ask again in other words, or try another model."
                 )
             } catch (e: CancellationException) {
                 AppLog.i(TAG, "$name: reply stopped")
             } catch (e: Exception) {
                 AppLog.e(TAG, "$name: reply failed", e)
-                messages += ChatMessage(System.nanoTime(), fromUser = false, note = true, text = "Something went wrong: ${e.message}")
+                messages += ChatMessage(System.nanoTime(), fromUser = false, note = true, failed = true, text = "Something went wrong: ${e.message}")
             } finally {
                 withContext(Dispatchers.Main.immediate + NonCancellable) {
                     messages.indices.forEach { i ->
@@ -602,6 +610,18 @@ class ChatController(
      * Writes the answer to a user's message again: [fromId] is the first message of that
      * answer; it and everything after it go, and the model answers once more.
      */
+    /**
+     * After an answer stopped on a problem: the note goes, and Owly goes on from where it
+     * stopped, with what it already did (nothing is written again from the start).
+     */
+    fun retry(model: Gemini.Model?) {
+        if (busy) return
+        while (messages.isNotEmpty() && messages.last().let { !it.fromUser && (it.note || (!it.tool && it.text.isBlank())) }) messages.removeAt(messages.lastIndex)
+        if (messages.isEmpty()) return
+        AppLog.i("Chat", "$name · trying again from where it stopped")
+        reply(model)
+    }
+
     fun regenerateFrom(fromId: Long, model: Gemini.Model?) {
         if (busy) return
         val at = messages.indexOfFirst { it.id == fromId }
