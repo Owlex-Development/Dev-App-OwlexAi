@@ -16,7 +16,11 @@ jobs:
       - uses: actions/checkout@v4
       - name: Ubuntu 24.04 rootfs and proot
         run: |
-          sudo apt-get update -q && sudo apt-get install -y -q proot
+          # Termux's proot, as in the app (Ubuntu's has no link2symlink nor kill-on-exit).
+          sudo apt-get update -q && sudo apt-get install -y -q libtalloc-dev
+          git clone -q --depth 1 https://github.com/termux/proot "$RUNNER_TEMP/proot-src"
+          make -s -C "$RUNNER_TEMP/proot-src/src" >/dev/null
+          sudo cp "$RUNNER_TEMP/proot-src/src/proot" /usr/local/bin/proot
           B=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release
           F=$(curl -fsSL $B/ | grep -o 'ubuntu-base-24.04[.0-9]*-base-arm64.tar.gz' | sort -uV | tail -1)
           echo "rootfs: $F"
@@ -28,7 +32,7 @@ jobs:
           R="$RUNNER_TEMP/rootfs"
           PW=$(grep -o 'PLAYWRIGHT = "[^"]*"' app/src/main/java/com/owlex/ai/mcp/McpCatalog.kt | cut -d'"' -f2)
           run() {
-            proot --link2symlink --sysvipc -0 -r "$R" -b /dev -b /proc -b /sys -b "$R/tmp:/dev/shm" -w /root \
+            proot --kill-on-exit --link2symlink --sysvipc -0 -r "$R" -b /dev -b /proc -b /sys -b "$R/tmp:/dev/shm" -w /root \
               /usr/bin/env -i HOME=/root PATH=/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin LANG=C.UTF-8 bash -c "$1"
           }
           run "apt-get update -q >/dev/null && apt-get install -y -q curl ca-certificates xz-utils >/dev/null"
