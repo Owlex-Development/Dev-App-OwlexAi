@@ -71,6 +71,16 @@ object Projects {
             it.id to if (readyMarker(it.id).exists()) State.Ready else State.Failed("The copy of Linux did not finish. Delete this project and make a new one.")
         }
         AppLog.i(TAG, "${projects.size} project(s)")
+        // Copies made before hard links were kept: mended once, in the background.
+        scope.launch {
+            projects.filter { readyMarker(it.id).exists() && !File(dirOf(it.id), "links-ok").exists() }.forEach { p ->
+                runCatching {
+                    val n = LinuxEnv.repairCopiedLinks(rootfsOf(p.id))
+                    File(dirOf(p.id), "links-ok").writeText("ok")
+                    if (n > 0) AppLog.i(TAG, "${p.id}: $n links of the copied Linux mended")
+                }.onFailure { AppLog.w(TAG, "${p.id}: could not mend links: ${it.message}") }
+            }
+        }
     }
 
     fun byId(id: String?): Project? = _list.value.firstOrNull { it.id == id }
@@ -84,8 +94,13 @@ object Projects {
 
     /** The project was opened: its connectors start in its Linux now, so they are ready by the first message. */
     fun opened(project: Project) {
-        envOf(project)?.let { com.owlex.ai.mcp.Mcp.warmUp("project-${project.id}", it) }
+        val env = envOf(project) ?: return
+        com.owlex.ai.mcp.Mcp.warmUp("project-${project.id}", env)
+        // A copy of a Linux made before it came with them gets Node.js, uv and python3 now, once.
+        if (prepared.add(project.id)) scope.launch { runCatching { com.owlex.ai.mcp.Mcp.prepareRuntimes(env) } }
     }
+
+    private val prepared = java.util.Collections.synchronizedSet(mutableSetOf<String>())
 
     /** The project's conversation, read from its folder the first time. */
     fun chatOf(project: Project): ChatController = chats.getOrPut(project.id) {
@@ -122,6 +137,7 @@ object Projects {
                 }
                 File(rootfsOf(id), "root/.owlexai-project").writeText(project.name + "\n")
                 readyMarker(id).writeText("ok")
+                File(dirOf(id), "links-ok").writeText("ok")
                 _states.update { it + (id to State.Ready) }
                 AppLog.i(TAG, "$id ready in ${System.currentTimeMillis() - started} ms")
             } catch (e: Exception) {

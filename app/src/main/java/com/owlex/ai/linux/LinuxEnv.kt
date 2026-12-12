@@ -215,6 +215,34 @@ object LinuxEnv {
      * or changes stays in it. Links stay links; modes are kept. [onProgress] gets the number
      * of entries copied so far.
      */
+    /**
+     * Mends a project's copy made before copies kept their hard links: links that still point
+     * into another Linux's folder on the phone are pointed into [root] itself. Returns how many.
+     */
+    fun repairCopiedLinks(root: File): Int {
+        val others = base.listFiles().orEmpty().map { File(it, "rootfs").path + "/" }
+        var fixed = 0
+        fun walk(dir: File, depth: Int) {
+            if (depth > 40) return
+            dir.listFiles()?.forEach { f ->
+                val link = readLink(f)
+                if (link != null) {
+                    val from = others.firstOrNull { link.startsWith(it) && !link.startsWith(root.path + "/") }
+                    if (from != null) runCatching {
+                        val target = root.path + "/" + link.removePrefix(from)
+                        Os.remove(f.path)
+                        Os.symlink(target, f.path)
+                        fixed++
+                    }
+                } else if (f.isDirectory) walk(f, depth + 1)
+            }
+        }
+        listOf("dev", "proc", "sys").map { File(root, it).path }.let { skip ->
+            root.listFiles()?.filter { it.path !in skip }?.forEach { f -> if (readLink(f) == null && f.isDirectory) walk(f, 1) }
+        }
+        return fixed
+    }
+
     fun copyRootfs(from: File, to: File, onProgress: (Int) -> Unit = {}) {
         var count = 0
         var skipped = 0
@@ -224,7 +252,9 @@ object LinuxEnv {
         fun copy(src: File, dst: File, inRuntime: Boolean) {
             val link = readLink(src)
             when {
-                link != null -> Os.symlink(link, dst.path)
+                // proot keeps hard links as links to the Linux's own folder on the phone: in the
+                // copy they must point to the copy, or its files (uv's Python packages) are missing.
+                link != null -> Os.symlink(if (link.startsWith(from.path + "/")) to.path + link.removePrefix(from.path) else link, dst.path)
                 src.isDirectory -> {
                     dst.mkdirs()
                     val runtimeDir = inRuntime || src.path in runtime

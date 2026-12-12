@@ -123,6 +123,7 @@ object Mcp {
      * connector added later starts in seconds. [onLine] hears which one is being installed.
      */
     suspend fun prepareRuntimes(env: LinuxEnv.Env, onLine: (String) -> Unit = {}) {
+        // Node.js, then uv, then python3 (made from uv's own Python).
         for (runtime in McpCatalog.Runtime.values()) {
             if (shell(env, McpCatalog.checkOf(runtime), 30)) continue
             onLine("Installing ${runtime.label} for connectors")
@@ -245,6 +246,8 @@ object Mcp {
                             // A second chance: a download or a start can hang or break once.
                             AppLog.w(TAG, "${server.name} did not start in ${linux.key} (${shortReason(first.message)}); trying once more")
                             onLine("Trying ${server.name} once more…")
+                            // Its downloaded files may be broken or half there: they are fetched again.
+                            cleanCacheOf(server, linux)
                             startLocal(server, linux, key, onLine)
                         }
                     }
@@ -266,7 +269,8 @@ object Mcp {
                 setStatus(key, Status.Failed(reason))
                 // A program that still does not start after its second chance is put in the
                 // "Not working" list: off everywhere, no longer suggested, until the user tries it again.
-                if (server.local && !isKeyProblem(full)) markBroken(server, reason)
+                // Not when the Linux itself is the problem (no Node.js, no network): that is not the connector's fault.
+                if (server.local && !isKeyProblem(full) && !isLinuxProblem(full)) markBroken(server, reason)
                 AppLog.w(TAG, "${server.name} failed${env?.let { " in ${it.key}" } ?: ""} after ${System.currentTimeMillis() - started} ms: $reason" +
                     (if (full != reason) "\n$full" else "") +
                     (_console.value[server.id]?.takeIf { server.local && it.isNotBlank() }?.let { "\n--- its output (last lines) ---\n" + it.trimEnd().lines().takeLast(40).joinToString("\n") } ?: ""))
@@ -302,7 +306,8 @@ object Mcp {
         // ("syscall rename") when two programs use it at once inside proot.
         val cache = if (server.runtime == McpCatalog.Runtime.Node || command.startsWith("npx")) mapOf("npm_config_cache" to "/root/.cache/owly-npm/${server.id}")
             // Python programs run on Python 3.12: on the newest Python, uv picks, some of them fail to start.
-            else if (server.runtime == McpCatalog.Runtime.Uv || command.startsWith("uvx")) mapOf("UV_PYTHON" to "3.12")
+            // Files are copied, not hard-linked, from uv's cache: a project's copy of the Linux keeps them whole.
+            else if (server.runtime == McpCatalog.Runtime.Uv || command.startsWith("uvx")) mapOf("UV_PYTHON" to "3.12", "UV_LINK_MODE" to "copy")
             else emptyMap()
         AppLog.i(TAG, "Starting ${server.name} in ${env.key}: $command (keys given: ${vars.keys.joinToString().ifEmpty { "none" }})")
         val secrets = vars.values.filter { it.length >= 4 }
@@ -346,6 +351,28 @@ object Mcp {
         return if (line.length > 180) line.take(180) + "…" else line
     }
 
+    private fun isLinuxProblem(message: String) =
+        Regex("""Could not install|Needs a Linux|Temporary failure in name resolution|Network is unreachable|No space left""", RegexOption.IGNORE_CASE).containsMatchIn(message)
+
+    /** Removes what [server]'s program downloaded in [env], so its next start fetches it whole again. */
+    private suspend fun cleanCacheOf(server: McpServer, env: LinuxEnv.Env) {
+        val command = server.catalog?.command ?: server.command.orEmpty()
+        val clean = when {
+            command.startsWith("npx") -> "rm -rf /root/.cache/owly-npm/${server.id}/_npx"
+            command.startsWith("uvx") -> {
+                // The package: --from's value, or the first word that is not an option.
+                val words = command.split(Regex("\\s+")).drop(1)
+                val from = words.zipWithNext().firstOrNull { it.first == "--from" }?.second
+                val pkg = (from ?: words.firstOrNull { !it.startsWith("-") && words.getOrNull(words.indexOf(it) - 1)?.startsWith("--") != true })
+                    ?.trim('\'', '"')?.substringBefore('[')?.substringBefore('@')?.substringBefore('=')?.substringBefore('<')
+                if (pkg.isNullOrBlank()) null else "export PATH=/root/.local/bin:\$PATH; uv cache clean $pkg"
+            }
+            else -> null
+        } ?: return
+        AppLog.i(TAG, "Cleaning ${server.name}'s downloaded files in ${env.key}")
+        shell(env, clean, 120)
+    }
+
     private fun isKeyProblem(message: String) = Regex("""\b(401|403)\b|key|token|unauthori[sz]ed""", RegexOption.IGNORE_CASE).containsMatchIn(message)
 
     // ---- Not working ----
@@ -375,8 +402,18 @@ object Mcp {
         check(id)
     }
 
-    private fun readBroken(): Map<String, String> =
-        brokenPrefs.all.filterKeys { !it.contains('|') }.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+    private fun readBroken(): Map<String, String> {
+        // Those put aside by 1.0.81 failed because of broken copies of Linux, not by their own fault:
+        // they get another chance, back where they were.
+        if (!brokenPrefs.getBoolean("|v2", false)) {
+            val was = brokenPrefs.all.filterKeys { it.endsWith("|was") }
+            _servers.update { list -> list.map { s -> (was["${s.id}|was"] as? Set<*>)?.filterIsInstance<String>()?.let { s.copy(enabledIn = s.enabledIn + it) } ?: s } }
+            brokenPrefs.edit().clear().putBoolean("|v2", true).apply()
+            if (was.isNotEmpty()) save()
+            return emptyMap()
+        }
+        return brokenPrefs.all.filterKeys { !it.contains('|') }.mapNotNull { (k, v) -> (v as? String)?.let { k to it } }.toMap()
+    }
 
     private val checks = kotlinx.coroutines.CoroutineScope(kotlinx.coroutines.SupervisorJob() + Dispatchers.IO)
 

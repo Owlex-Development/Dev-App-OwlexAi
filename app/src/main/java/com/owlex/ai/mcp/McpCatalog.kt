@@ -7,7 +7,7 @@ package com.owlex.ai.mcp
  */
 object McpCatalog {
 
-    enum class Runtime(val label: String) { Node("Node.js"), Uv("Python (uv)") }
+    enum class Runtime(val label: String) { Node("Node.js"), Uv("Python (uv)"), Python("python3") }
 
     /**
      * Something the user types when adding a connector: a key that goes in an HTTP header
@@ -196,7 +196,7 @@ object McpCatalog {
             "npx -y @modelcontextprotocol/server-postgres \"\$DATABASE_URL\"", pop = 65,
             fields = listOf(key("DATABASE_URL", "Connection address", "postgresql://user:password@host:5432/db"))),
         uv("sqlite", "SQLite", "SQLite", Category.Data, "A SQLite database in your Linux (/root/owly.db): tables, queries, notes",
-            "uvx --with 'mcp<1.20' mcp-server-sqlite --db-path /root/owly.db", pop = 50),
+            "uvx --with 'mcp<1.20' --with 'pydantic<2.12' mcp-server-sqlite --db-path /root/owly.db", pop = 50),
         uv("mysql", "MySQL", "MySQL", Category.Data, "Tables and SQL queries on a MySQL database",
             "uvx --from mysql-mcp-server mysql_mcp_server", pop = 45,
             fields = listOf(
@@ -428,6 +428,12 @@ object McpCatalog {
             "f=\$(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt | grep -o \"node-v[0-9.]*-linux-\$a.tar.gz\" | head -n 1); " +
             "echo \"Downloading \$f\"; curl -fSL --progress-bar https://nodejs.org/dist/latest-v22.x/\$f | tar -xz -C /usr/local --strip-components=1 ; " +
             "hash -r; fi ; } ; ${checkOf(runtime)} || { " + INSTALL.replace("PKGS", "nodejs npm") + " ; } ; node -v"
+        // Many images (Ubuntu, Debian slim) have no python3 at all: uv's own Python 3.12 becomes
+        // python3, python, pip3 and pip, and pip may install into it.
+        Runtime.Python -> "export PATH=/root/.local/bin:\$PATH; command -v python3 >/dev/null 2>&1 || { " +
+            "uv python install 3.12 && P=\$(uv python find 3.12) && ln -sf \"\$P\" /usr/local/bin/python3 && ln -sf \"\$P\" /usr/local/bin/python && " +
+            "rm -f \"\$(dirname \"\$P\")\"/../lib/python3.12/EXTERNALLY-MANAGED ; " +
+            "printf '#!/bin/sh\\nexec python3 -m pip \"\$@\"\\n' > /usr/local/bin/pip3 && chmod +x /usr/local/bin/pip3 && ln -sf pip3 /usr/local/bin/pip ; }"
         Runtime.Uv -> "export PATH=/root/.local/bin:\$PATH; command -v uvx >/dev/null 2>&1 || { " +
             "command -v curl >/dev/null 2>&1 || { " + INSTALL.replace("PKGS", "curl ca-certificates") + " ; }; " +
             "curl -LsSf https://astral.sh/uv/install.sh | sh ; }"
@@ -437,6 +443,7 @@ object McpCatalog {
     fun checkOf(runtime: Runtime): String = when (runtime) {
         Runtime.Node -> "command -v npx >/dev/null 2>&1 && [ \"\$(node -p 'process.versions.node.split(\".\")[0]' 2>/dev/null || echo 0)\" -ge 20 ]"
         Runtime.Uv -> "export PATH=/root/.local/bin:\$PATH; command -v uvx >/dev/null 2>&1"
+        Runtime.Python -> "command -v python3 >/dev/null 2>&1"
     }
 
     private const val INSTALL =

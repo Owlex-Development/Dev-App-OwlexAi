@@ -94,9 +94,25 @@ import java.net.URL
  * which the WebView would not otherwise ask about. Redirects are followed only within the
  * project's ports.
  */
-private const val POLICY =
-    "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; connect-src 'self'; " +
+/**
+ * Public libraries a page may load its styles, fonts and scripts from (Tailwind, Pico, Bootstrap,
+ * Chart.js, Google Fonts…), read only: the page still cannot send anything anywhere but its own server.
+ */
+private val CDN_HOSTS = setOf(
+    "cdn.jsdelivr.net", "unpkg.com", "cdnjs.cloudflare.com", "cdn.tailwindcss.com",
+    "fonts.googleapis.com", "fonts.gstatic.com", "esm.sh", "code.jquery.com", "stackpath.bootstrapcdn.com"
+)
+private val CDN = CDN_HOSTS.joinToString(" ") { "https://$it" }
+
+private val POLICY =
+    "default-src 'self' data: blob: 'unsafe-inline' 'unsafe-eval'; " +
+        "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: $CDN; style-src 'self' 'unsafe-inline' $CDN; " +
+        "font-src 'self' data: $CDN; img-src 'self' data: blob: $CDN; connect-src 'self'; " +
         "form-action 'self'; frame-src 'self' data: blob:; worker-src 'self' blob:; object-src 'none'; base-uri 'self'"
+
+/** A plain GET of a library from a public CDN. */
+private fun isCdn(request: WebResourceRequest): Boolean =
+    request.method == "GET" && request.url.scheme == "https" && request.url.host in CDN_HOSTS
 
 private fun blockedResponse() = WebResourceResponse(
     "text/plain", "utf-8", 403, "Blocked", mapOf("Cache-Control" to "no-store"), ByteArrayInputStream(ByteArray(0))
@@ -369,6 +385,8 @@ fun BrowserScreen(envKey: String?, startUrl: String?, onBack: () -> Unit) {
                                     if (isAllowed(request.url)) {
                                         return if (request.url.scheme == "http" && request.method == "GET") fetchLocal(request, ::isAllowed) else null
                                     }
+                                    // Styles, fonts and scripts of public libraries: the WebView loads them itself.
+                                    if (isCdn(request)) return null
                                     AppLog.i("Browser", "Blocked ${request.method} ${request.url}")
                                 view.post { blocked++; lastBlocked = request.url.toString() }
                                     return blockedResponse()

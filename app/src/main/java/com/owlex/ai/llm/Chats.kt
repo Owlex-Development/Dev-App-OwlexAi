@@ -751,7 +751,8 @@ class ChatController(
             "never the list alone, each reply is a request of the user's limited quota), {\"tasks\": [{\"title\": \"Write index.html\", \"status\": \"in_progress\"}, " +
             "{\"title\": \"Run the server\", \"status\": \"pending\"}]}. Status is pending, in_progress, done or failed; one task " +
             "in_progress at a time; update it as each step starts and ends. Not for a simple answer. Mark a task done only " +
-            "after a command or tool for it really succeeded.\n\nBe truthful about what you did: never say you created, " +
+            "after a command or tool for it really succeeded; never mark tasks done ahead of time, and for an app or site " +
+            "mark the final task done only after you started it and checked that its pages answer without errors.\n\nBe truthful about what you did: never say you created, " +
             "changed, deleted, ran or reset anything unless a command or tool did it in this chat and succeeded. If a step " +
             "was not allowed or failed, say so plainly."
 
