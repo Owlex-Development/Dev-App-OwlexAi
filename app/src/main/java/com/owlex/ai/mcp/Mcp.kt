@@ -290,7 +290,8 @@ object Mcp {
                             onLine("Trying ${server.name} once more…")
                             // Its downloaded files may be broken or half there: they are fetched again.
                             cleanCacheOf(server, linux)
-                            startLocal(server, linux, key, onLine)
+                            // Without its bundle this time: npm or uv installs it as before.
+                            startLocal(server, linux, key, onLine, useBundle = false)
                         }
                     }
                 }
@@ -323,10 +324,16 @@ object Mcp {
 
     private val startLocks = ConcurrentHashMap<String, Mutex>()
 
-    private suspend fun startLocal(server: McpServer, env: LinuxEnv.Env, key: String, onLine: (String) -> Unit): McpConnection {
+    private suspend fun startLocal(server: McpServer, env: LinuxEnv.Env, key: String, onLine: (String) -> Unit, useBundle: Boolean = true): McpConnection {
         fun say(line: String) { setStatus(key, Status.Connecting(line)); onLine(line) }
         _console.update { it + (server.id to "") }
-        server.runtime?.let { runtime ->
+        // A ready bundle of a catalog connector, when there is one: one download, no npm or pip.
+        val bundled = if (useBundle) runCatching { bundleCommand(server, env, ::say) }.onFailure {
+            AppLog.w(TAG, "${server.name}: bundle not used (${it.message})")
+        }.getOrNull() else null
+        // A Python bundle runs on the Linux's python3 (3.12, made from uv's).
+        val runtimes = listOfNotNull(server.runtime) + if (bundled != null && server.runtime == McpCatalog.Runtime.Uv) listOf(McpCatalog.Runtime.Python) else emptyList()
+        runtimes.forEach { runtime ->
             if (!shell(env, McpCatalog.checkOf(runtime), 30)) {
                 say("Installing ${runtime.label} in ${env.distro.name}…")
                 AppLog.i(TAG, "Installing ${runtime.label} in ${env.key} for ${server.name}")
@@ -349,7 +356,7 @@ object Mcp {
         say("Starting ${server.name}…")
         // A catalog connector starts with the catalog's current command: one fixed in an update
         // works without adding it again.
-        val command = server.catalog?.command?.takeIf { server.local } ?: server.command!!
+        val command = bundled ?: server.catalog?.command?.takeIf { server.local } ?: server.command!!
         consoleLine(server.id, "$ $command")
         val vars = server.catalog?.fields?.mapNotNull { f -> f.env?.let { name -> server.values[f.key]?.takeIf { it.isNotBlank() }?.let { name to it } } }?.toMap().orEmpty()
         // Each Node connector downloads into its own npm cache: npm's shared cache breaks
@@ -369,6 +376,64 @@ object Mcp {
         // The first start downloads the program: it can take minutes.
         c.initialize(300_000)
         return c
+    }
+
+    // ---- Ready bundles (tools/mcp-test/bundle.py, published by the Connector bundles workflow) ----
+
+    private const val BUNDLES = "https://github.com/Owlex-Development/Dev-App-OwlexAi/releases/download/connectors-"
+    @Volatile private var manifest: org.json.JSONObject? = null
+    @Volatile private var manifestTried = 0L
+
+    /** The list of bundles, read once (tried again after ten minutes when it could not be read). */
+    private suspend fun bundleManifest(): org.json.JSONObject? = manifest ?: withContext(Dispatchers.IO) {
+        if (System.currentTimeMillis() - manifestTried < 600_000) return@withContext null
+        manifestTried = System.currentTimeMillis()
+        runCatching {
+            val c = java.net.URL(BUNDLES + McpCatalog.FROZEN_AT.take(10) + "/manifest.json").openConnection() as java.net.HttpURLConnection
+            c.connectTimeout = 15_000; c.readTimeout = 15_000; c.instanceFollowRedirects = true
+            if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+            org.json.JSONObject(c.inputStream.bufferedReader().readText())
+        }.onSuccess { manifest = it; AppLog.i(TAG, "Connector bundles: ${it.length()} ready") }
+            .onFailure { AppLog.w(TAG, "Connector bundles not available: ${it.message}") }.getOrNull()
+    }
+
+    /**
+     * The command of [server]'s ready bundle in [env], downloading and unpacking it into
+     * /opt/owly/<id> when it is not there yet; null when there is none for its current command.
+     */
+    private suspend fun bundleCommand(server: McpServer, env: LinuxEnv.Env, say: (String) -> Unit): String? {
+        val entry = server.catalog?.takeIf { server.local } ?: return null
+        val info = bundleManifest()?.optJSONObject(entry.id) ?: return null
+        // Built from another command (an older or newer catalog): not this connector as it is now.
+        if (info.optString("catalog") != entry.command) return null
+        val sha = info.optString("sha256")
+        val dir = "/opt/owly/${entry.id}"
+        val marker = LinuxEnv.hostFile(env, "$dir/.owly-bundle")
+        if (!(marker.isFile && marker.readText().trim() == sha)) {
+            val mb = info.optLong("bytes") / 1_000_000.0
+            say(String.format(java.util.Locale.US, "Downloading %s (%.1f MB)…", server.name, mb))
+            consoleLine(server.id, "# Downloading the ready ${server.name}")
+            val tmpDir = LinuxEnv.hostFile(env, "/tmp").apply { mkdirs() }
+            val tmp = java.io.File(tmpDir, "owly-${entry.id}.tar.gz")
+            val started = System.currentTimeMillis()
+            withContext(Dispatchers.IO) {
+                val c = java.net.URL(BUNDLES + McpCatalog.FROZEN_AT.take(10) + "/${entry.id}.tar.gz").openConnection() as java.net.HttpURLConnection
+                c.connectTimeout = 20_000; c.readTimeout = 60_000; c.instanceFollowRedirects = true
+                if (c.responseCode != 200) error("HTTP ${c.responseCode}")
+                val digest = java.security.MessageDigest.getInstance("SHA-256")
+                c.inputStream.use { input -> tmp.outputStream().use { out ->
+                    val buf = ByteArray(65536)
+                    while (true) { val n = input.read(buf); if (n < 0) break; digest.update(buf, 0, n); out.write(buf, 0, n) }
+                } }
+                val got = digest.digest().joinToString("") { "%02x".format(it) }
+                if (got != sha) { tmp.delete(); error("the download is damaged") }
+            }
+            val ok = shell(env, "rm -rf $dir && mkdir -p $dir && tar -xzf /tmp/owly-${entry.id}.tar.gz -C $dir && rm -f /tmp/owly-${entry.id}.tar.gz", 300, log = server.id)
+            if (!ok) { tmp.delete(); error("could not unpack it") }
+            marker.writeText(sha)
+            AppLog.i(TAG, "${server.name}: ready bundle installed in ${env.key} in ${System.currentTimeMillis() - started} ms")
+        }
+        return info.optString("command").ifEmpty { null }
     }
 
     /** Runs [command] in [env] apart from the model's shell; true when it ends with 0. */
