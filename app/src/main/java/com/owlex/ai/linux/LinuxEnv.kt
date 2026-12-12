@@ -343,11 +343,29 @@ object LinuxEnv {
             current = if (link == null) {
                 candidate
             } else {
-                val target = if (link.startsWith("/")) link else "${current}/$link"
+                val inside = insideLink(root, link)
+                val target = if (inside.startsWith("/")) inside else "${current}/$inside"
                 resolve(root, target, followLast = true, depth = depth + 1).relativeTo(root).path
             }
         }
         return if (current.isEmpty()) root else File(root, current)
+    }
+
+    /**
+     * A link's target as a path inside the Linux. proot's link2symlink keeps a hard link as a
+     * link to the phone's own path of the file (python's os.link, npm, pip and git make them):
+     * that path is made a path inside again, or the file is "not there" for the app.
+     */
+    private fun insideLink(root: File, link: String): String {
+        if (!link.startsWith("/")) return link
+        val prefixes = listOfNotNull(root.path, root.absolutePath, runCatching { root.canonicalPath }.getOrNull())
+            .flatMap { listOf(it, it.replace("/data/user/0/", "/data/data/"), it.replace("/data/data/", "/data/user/0/")) }
+            .map { it.trimEnd('/') }.distinct()
+        for (p in prefixes) {
+            if (link == p) return "/"
+            if (link.startsWith("$p/")) return link.removePrefix(p)
+        }
+        return link
     }
 
     /** The phone's file for [path] inside [env]'s Linux, links followed inside it. */

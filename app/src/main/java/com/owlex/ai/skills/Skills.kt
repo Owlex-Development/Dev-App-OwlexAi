@@ -387,17 +387,21 @@ object Skills {
     // ---- For Owly ----
 
     /** What Owly is told about the skills that are on (empty when none). */
-    fun prompt(native: Boolean): String {
+    fun prompt(native: Boolean, read: Set<String> = emptySet()): String {
         val on = enabled()
         if (on.isEmpty()) return ""
         return "\n\nSKILLS: the user's instructions for kinds of tasks. When a task matches a skill below, first " +
             (if (native) "call $TOOL with its name" else "write a fenced block marked mcp with {\"tool\": \"$TOOL\", \"arguments\": {\"name\": \"…\"}}") +
             ", then follow the instructions it returns (do not guess them, and read a skill once per answer). Skills:\n" +
-            on.take(40).joinToString("\n") { "- ${it.name}: ${it.description.take(400)}" }
+            on.take(40).joinToString("\n") { s ->
+                if (s.id in read) "- ${s.name}: already read in this answer (its instructions are above): follow them, do not read it again"
+                else "- ${s.name}: ${s.description.take(400)}"
+            }
     }
 
-    fun declaration(): JSONObject? {
-        val on = enabled()
+    /** The use_skill function, for the skills that are on and not yet [read] in this answer. */
+    fun declaration(read: Set<String> = emptySet()): JSONObject? {
+        val on = enabled().filter { it.id !in read }
         if (on.isEmpty()) return null
         return JSONObject()
             .put("name", TOOL)

@@ -339,7 +339,7 @@ class ChatController(
                 var tools: List<Mcp.Offered> = emptyList()
                 // Task-list updates in a row with nothing else done: some models only send the list again and again.
                 var listOnly = 0
-                deniedNow.clear(); doneNow = 0; refusedNow = 0
+                deniedNow.clear(); doneNow = 0; refusedNow = 0; skillsRead.clear()
                 var starting: List<String> = emptyList()
                 var failedNote = ""
                 // Set when the answer ends by itself (its last words, or a stop with a note).
@@ -390,13 +390,13 @@ class ChatController(
                     val native = nativeCalls && Gemini.canCallFunctions(model.id)
                     // After two task-list updates in a row with nothing done, the list is put away until
                     // Owly does a step: some models only send the list again and again.
-                    val listAllowed = listOnly < 2
+                    val listAllowed = listOnly < 1
                     val canAdd = suggestable()
                     val functions = if (native) declarations(tools, withTasks = listAllowed, withFiles = linux != null).apply {
                         if (canAdd.isNotEmpty()) put(suggestDeclaration(canAdd))
-                        com.owlex.ai.skills.Skills.declaration()?.let { put(it) }
+                        com.owlex.ai.skills.Skills.declaration(skillsRead)?.let { put(it) }
                     } else null
-                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + (if (linux != null) FileTools.prompt(native) else NO_LINUX_PROMPT) + com.owlex.ai.skills.Skills.prompt(native) + if (listAllowed) "" else
+                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + (if (linux != null) FileTools.prompt(native) else NO_LINUX_PROMPT) + com.owlex.ai.skills.Skills.prompt(native, skillsRead) + if (listAllowed) "" else
                         "\n\nThe task list is already shown and cannot be sent now. Do the task in progress itself: run a command or call a tool for it."
                     // A task-list update does not end the reply: it comes with the step's own call, in one request.
                     val stopWhen = { text: String ->
@@ -672,6 +672,9 @@ class ChatController(
 
     /** In the answer being written: tools the user refused, and steps done or refused. */
     private val deniedNow = mutableSetOf<String>()
+
+    /** The skills Owly read in this answer: not offered again (a model read one three times in a row). */
+    private val skillsRead = mutableSetOf<String>()
     /** Connectors the user said no to in this chat: not suggested again. */
     private val declinedConnectors = mutableSetOf<String>()
 
@@ -942,11 +945,14 @@ class ChatController(
         val id = System.nanoTime()
         messages += ChatMessage(id, fromUser = false, tool = true, streaming = true, text = "", mcpTool = com.owlex.ai.skills.Skills.TOOL, command = wanted)
         val skill = com.owlex.ai.skills.Skills.find(wanted)
-        val text = if (skill == null) {
+        val again = skill != null && skill.id in skillsRead
+        val text = if (again) {
+            "You already read the skill \"${skill!!.name}\" in this answer: its instructions are above. Follow them; do not read it again."
+        } else if (skill == null) {
             "There is no skill named \"$wanted\" that is on. Skills you have: " +
                 com.owlex.ai.skills.Skills.enabled().joinToString { it.name }.ifEmpty { "none" } + "."
         } else withContext(Dispatchers.IO) { com.owlex.ai.skills.Skills.instructionsFor(skill, linux) }
-        if (skill != null) doneNow++
+        if (skill != null && !again) { doneNow++; skillsRead += skill.id }
         AppLog.log(if (skill == null) "W" else "I", "Chat", "${this.name} · skill ${skill?.name ?: "\"$wanted\" not found"}")
         update(id) { it.copy(text = text, streaming = false, exitCode = if (skill == null) 1 else 0, output = text, command = skill?.name ?: wanted) }
     }
