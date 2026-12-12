@@ -672,11 +672,12 @@ class ChatController(
             (if (native) "call $SUGGEST_TOOL" else "write a fenced block marked mcp with {\"tool\": \"$SUGGEST_TOOL\", \"arguments\": {…}}") +
             " with its id and one short reason in the user's language. Pick the single most specific one for the task " +
             "(a service's own connector before a general one; never one whose job your current tools or Linux commands already " +
-            "do well). Suggest it before you start that part of the work, one at a time, and only when it clearly helps; not for " +
+            "do well, such as files, which your file tools handle). When two do the same job, pick the online one: it works at once, " +
+            "with nothing to install. Suggest it before you start that part of the work, one at a time, and only when it clearly helps; not for " +
             "small talk or a simple answer. The user is asked; if they say no, go on without it and do not suggest it again. " +
             "Once it is added its tools are given to you: use them.\n" +
             list.sortedByDescending { it.pop }.joinToString("\n") { e ->
-                "- ${e.id}: ${e.name} [${e.category.label}${if (e.local) ", runs in Linux" else ""}] ${e.description.take(140)}"
+                "- ${e.id}: ${e.name} [${e.category.label}${if (e.local) ", runs in Linux" else ", online"}] ${e.description.take(140)}"
             }
 
     /**

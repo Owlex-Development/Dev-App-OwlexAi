@@ -20,9 +20,10 @@ for m in re.finditer(r'\n\s+(node|uv)\("([^"]+)",[^\n]*\n(?:\s*//[^\n]*\n)*\s*"(
     required = [e for e in envs if not re.search(r'key\("%s"[^)]*required = false' % e, body)]
     entries.append(dict(id=cid, kind=kind, cmd=cmd, keys=envs, needs_key=bool(required)))
 # Remote connectors that need no key: their address answers initialize and tools/list.
-for m in re.finditer(r'\n\s+remote\("([^"]+)",[^\n]*\n\s*"(https://[^"]+)"([^\n]*\n(?:\s+fields[^\n]*)?)', src):
-    rest = m.group(3)
-    needs = "fields" in rest and "required = false" not in rest
+for chunk in re.split(r'\n(?=        (?:remote|node|uv)\(")', src):
+    m = re.match(r'\s*remote\("([^"]+)",.*?"(https://[^"]+)"', chunk, re.S)
+    if not m: continue
+    needs = "fields" in chunk and "required = false" not in chunk
     entries.append(dict(id=m.group(1), kind="remote", cmd=m.group(2), keys=[], needs_key=needs))
 if only: entries = [e for e in entries if e["id"] in only]
 
@@ -65,7 +66,8 @@ def test(e, timeout=240):
     env = dict(os.environ, UV_PYTHON="3.12", UV_LINK_MODE="copy", npm_config_yes="true", UV_EXCLUDE_NEWER=FROZEN, npm_config_before=FROZEN, npm_config_cache="/tmp/owly-npm-test")
     for k in e["keys"]: env[k] = "test-key-0000"
     t0 = time.time()
-    p = subprocess.Popen(["bash", "-lc", e["cmd"]], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd="/tmp", text=True)
+    # The phone runs them as root; here /root may not be writable.
+    p = subprocess.Popen(["bash", "-lc", e["cmd"].replace("/root/", os.path.expanduser("~") + "/")], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, env=env, cwd="/tmp", text=True)
     err = []
     threading.Thread(target=lambda: [err.append(l) for l in p.stderr], daemon=True).start()
     out = {}
