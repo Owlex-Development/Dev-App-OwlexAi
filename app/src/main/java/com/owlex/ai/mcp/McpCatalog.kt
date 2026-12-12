@@ -436,7 +436,12 @@ object McpCatalog {
             "printf '#!/bin/sh\\nexec python3 -m pip \"\$@\"\\n' > /usr/local/bin/pip3 && chmod +x /usr/local/bin/pip3 && ln -sf pip3 /usr/local/bin/pip ; }"
         Runtime.Uv -> "export PATH=/root/.local/bin:\$PATH; command -v uvx >/dev/null 2>&1 || { " +
             "command -v curl >/dev/null 2>&1 || { " + INSTALL.replace("PKGS", "curl ca-certificates") + " ; }; " +
-            "curl -LsSf https://astral.sh/uv/install.sh | sh ; }"
+            "curl -LsSf https://astral.sh/uv/install.sh | sh ; }; " +
+            // The installer needs awk, which openSUSE and other small images do not have: then
+            // uv's own static build straight from its GitHub releases.
+            "command -v uvx >/dev/null 2>&1 || { a=\$(uname -m); case \$a in aarch64|arm64) t=uv-aarch64-unknown-linux-musl;; " +
+            "x86_64|amd64) t=uv-x86_64-unknown-linux-musl;; *) t=uv-armv7-unknown-linux-musleabihf;; esac; mkdir -p /root/.local/bin && " +
+            "curl -fSL --progress-bar https://github.com/astral-sh/uv/releases/latest/download/\$t.tar.gz | tar -xz -C /root/.local/bin --strip-components=1 ; }"
     }
 
     /** Is [runtime] there? Exits 0 when it is. */

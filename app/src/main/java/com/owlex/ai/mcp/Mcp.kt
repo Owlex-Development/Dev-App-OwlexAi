@@ -128,9 +128,11 @@ object Mcp {
             if (shell(env, McpCatalog.checkOf(runtime), 30)) continue
             onLine("Installing ${runtime.label} for connectors")
             val started = System.currentTimeMillis()
-            shell(env, McpCatalog.setupOf(runtime), 900)
+            val tail = ArrayDeque<String>()
+            shell(env, McpCatalog.setupOf(runtime), 900, tail = tail)
             val ok = shell(env, McpCatalog.checkOf(runtime), 30)
-            AppLog.log(if (ok) "I" else "W", TAG, "${runtime.label} ${if (ok) "installed" else "could not be installed"} in ${env.key} in ${System.currentTimeMillis() - started} ms")
+            AppLog.log(if (ok) "I" else "W", TAG, "${runtime.label} ${if (ok) "installed" else "could not be installed"} in ${env.key} in ${System.currentTimeMillis() - started} ms" +
+                if (ok) "" else ": " + synchronized(tail) { tail.joinToString(" | ") }.take(600))
         }
     }
 
@@ -322,13 +324,16 @@ object Mcp {
     }
 
     /** Runs [command] in [env] apart from the model's shell; true when it ends with 0. */
-    private suspend fun shell(env: LinuxEnv.Env, command: String, seconds: Long, log: String? = null): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun shell(env: LinuxEnv.Env, command: String, seconds: Long, log: String? = null, tail: ArrayDeque<String>? = null): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val p = ProcessBuilder(LinuxEnv.prootArgs(env, listOf(LinuxEnv.shellOf(env), "-lc", command), term = "dumb"))
                 .redirectErrorStream(true)
                 .also { it.environment().putAll(LinuxEnv.hostEnv()) }
                 .start()
-            Thread { runCatching { p.inputStream.bufferedReader().forEachLine { line -> if (log != null) consoleLine(log, line) } } }.start()
+            Thread { runCatching { p.inputStream.bufferedReader().forEachLine { line ->
+                if (log != null) consoleLine(log, line)
+                if (tail != null && line.isNotBlank() && !line.contains('#')) synchronized(tail) { tail.addLast(line.trim()); if (tail.size > 6) tail.removeFirst() }
+            } } }.start()
             if (!p.waitFor(seconds, TimeUnit.SECONDS)) { p.destroy(); false } else p.exitValue() == 0
         }.getOrDefault(false)
     }
