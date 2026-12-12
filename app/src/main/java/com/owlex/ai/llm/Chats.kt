@@ -382,6 +382,8 @@ class ChatController(
                         toolsPrompt = Mcp.promptFor(tools, native = nativeCalls && Gemini.canCallFunctions(model.id)) + failedNote + startingNote(starting)
                     }
                     val latest = AtomicReference("")
+                    // How long the model thought: from Google's answer to its first words or call.
+                    val thinkingFrom = java.util.concurrent.atomic.AtomicLong(0)
                     // Gemini's own function calling for connectors and questions where the model has
                     // it: no tool block is written as text, which Google's filter sometimes stops.
                     val native = nativeCalls && Gemini.canCallFunctions(model.id)
@@ -404,8 +406,6 @@ class ChatController(
                         scope.launch { update(replyId) { if (it.streaming) it.copy(text = text, status = null, thoughtMs = if (it.thoughtMs == 0L && it.thoughts != null) thought else it.thoughtMs) else it } }
                         Unit
                     }
-                    // How long the model thought: from Google's answer to its first words or call.
-                    val thinkingFrom = java.util.concurrent.atomic.AtomicLong(0)
                     val onWait = { line: String? ->
                         if (line == null && thinkingFrom.get() == 0L) thinkingFrom.set(System.currentTimeMillis())
                         scope.launch { update(replyId) { if (it.streaming) it.copy(status = line) else it } }
