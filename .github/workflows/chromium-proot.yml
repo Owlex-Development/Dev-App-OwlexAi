@@ -4,6 +4,9 @@ name: Chromium in proot
 # phone's Linux runs it (proot -0, link2symlink, /tmp as /dev/shm).
 on:
   workflow_dispatch:
+  push:
+    branches: [claude/rebuild]
+    paths: [".github/workflows/chromium-proot.yml"]
 
 jobs:
   chromium:
