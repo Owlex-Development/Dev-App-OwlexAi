@@ -84,7 +84,8 @@ object Quota {
     /** Requests sent to [modelId] today. */
     fun usedToday(modelId: String): Int {
         if (!::app.isInitialized) return 0
-        val saved = prefs.getString(modelId, null) ?: return 0
+        // Read as whatever it is: a number kept under another key must not stop the app.
+        val saved = prefs.all[modelId] as? String ?: return 0
         val (day, count) = saved.split('|').let { it[0] to (it.getOrNull(1)?.toIntOrNull() ?: 0) }
         return if (day == today()) count else 0
     }
@@ -100,7 +101,7 @@ object Quota {
     /** Tokens [modelId] used today (Google's own count). */
     fun tokensToday(modelId: String): Long {
         if (!::app.isInitialized) return 0
-        val saved = prefs.getString("t:$modelId", null) ?: return 0
+        val saved = prefs.all["t:$modelId"] as? String ?: return 0
         val parts = saved.split('|')
         return if (parts[0] == today()) parts.getOrNull(1)?.toLongOrNull() ?: 0 else 0
     }
@@ -112,7 +113,8 @@ object Quota {
     /** Every model used today, with its requests. */
     fun modelsToday(): Map<String, Int> {
         if (!::app.isInitialized) return emptyMap()
-        return prefs.all.keys.filter { !it.startsWith("t:") && it != "hits" }
+        // Only the day's counts ("day|count"): Google's limits are kept as numbers beside them.
+        return prefs.all.filter { (k, v) -> v is String && !k.startsWith("t:") && k != "hits" && '|' !in k }.keys
             .associateWith { usedToday(it) }.filterValues { it > 0 }
     }
 
@@ -146,7 +148,7 @@ object Quota {
 
     fun hits(): List<Hit> {
         if (!::app.isInitialized) return emptyList()
-        return prefs.getString("hits", null).orEmpty().split('\n').mapNotNull { line ->
+        return (prefs.all["hits"] as? String).orEmpty().split('\n').mapNotNull { line ->
             val p = line.split('|')
             if (p.size < 3) null else p[0].toLongOrNull()?.let { Hit(it, p[1], p.drop(2).joinToString("|")) }
         }.filter { System.currentTimeMillis() - it.at < 86_400_000 }
