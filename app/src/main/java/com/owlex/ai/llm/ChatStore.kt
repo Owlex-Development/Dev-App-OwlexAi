@@ -21,8 +21,6 @@ internal object ChatStore {
                 added = o.optInt("added"),
                 removed = o.optInt("removed"),
                 undone = o.optBoolean("undone"),
-                thoughts = o.optString("thoughts").ifEmpty { null },
-                thoughtMs = o.optLong("thoughtMs"),
                 stats = o.optString("stats").ifEmpty { null },
                 tool = o.optBoolean("tool"),
                 command = o.optString("command").ifEmpty { null },
@@ -56,8 +54,6 @@ internal object ChatStore {
                 if (m.added > 0) put("added", m.added)
                 if (m.removed > 0) put("removed", m.removed)
                 if (m.undone) put("undone", true)
-                if (!m.thoughts.isNullOrEmpty()) put("thoughts", m.thoughts)
-                if (m.thoughtMs > 0) put("thoughtMs", m.thoughtMs)
                 m.stats?.let { put("stats", it) }
                 if (m.tool) put("tool", true)
                 m.command?.let { put("command", it) }

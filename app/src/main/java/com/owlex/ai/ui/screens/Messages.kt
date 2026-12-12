@@ -22,7 +22,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.ui.draw.rotate
-import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.foundation.layout.offset
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -366,30 +365,22 @@ private fun UserBubble(text: String) {
 /** How many lines of a long message of the user's show before "Show more". */
 private const val USER_LINES = 8
 
-/** One part of an answer: some of its words, steps done one after the other, or a note. */
-private sealed interface Part {
-    class Words(val message: ChatMessage) : Part
-    class Steps(val steps: List<ChatMessage>) : Part
-    class Note(val message: ChatMessage) : Part
-}
-
-private fun partsOf(messages: List<ChatMessage>): List<Part> {
-    val out = mutableListOf<Part>()
-    val run = mutableListOf<ChatMessage>()
-    fun flush() { if (run.isNotEmpty()) { out += Part.Steps(run.toList()); run.clear() } }
-    for (m in messages) when {
-        m.note -> { flush(); out += Part.Note(m) }
-        m.tool -> run += m
-        else -> { flush(); out += Part.Words(m) }
-    }
-    flush()
-    return out
-}
+/** A reply that asked for a step (a command, a tool, questions, the task list): its words go with the steps. */
+private fun isStepReply(m: ChatMessage): Boolean =
+    !m.tool && !m.note && STEP_FENCES.any { m.text.contains(it) }
 
 /**
- * Owly's answer, all of it in one place: its words as Markdown on the page (no bubble), the
- * steps between them where they happened, and at the end, once everything is done, copy and
- * write again, or "Try again" when it stopped on a problem.
+ * Words still being written that may turn out to be a step's few words ("I'll create the
+ * file:") rather than the answer. They stay out of the page until they are clearly the answer,
+ * so nothing shows and then goes: short words are said in the line above instead.
+ */
+private fun looksLikeAnswer(text: String): Boolean =
+    text.length >= 280 || text.contains("\n\n") || text.contains("```") || text.contains("\n- ") || text.contains("\n|") || text.contains("\n#")
+
+/**
+ * Owly's answer: one line for all its work, which opens with a tap to show every step in
+ * order; under it the answer's words, notes, what changed in files, and at the end, once
+ * everything is done, copy and write again, or "Try again" when it stopped on a problem.
  */
 @Composable
 private fun AnswerView(
@@ -400,33 +391,54 @@ private fun AnswerView(
     onOpened: () -> Unit
 ) {
     val context = LocalContext.current
-    val parts = partsOf(item.messages)
-    val current = item.messages.lastOrNull()
+    val messages = item.messages
+    // Words once on the page stay there, even if a step comes after them.
+    val onPage = remember(item.key) { HashSet<Long>() }
+    val lastStep = messages.indexOfLast { it.tool || (isStepReply(it) && it.id !in onPage) }
+    val steps = if (lastStep >= 0) messages.subList(0, lastStep + 1).filter { !it.note && it.id !in onPage } else emptyList()
+    val stuck = if (lastStep >= 0) messages.subList(0, lastStep + 1).filter { it.note || it.id in onPage } else emptyList()
+    val after = stuck + messages.drop(lastStep + 1)
+    // The newest words while they may still be a step's: said in the line, not on the page yet.
+    val pending = after.lastOrNull()?.takeIf {
+        item.running && it.streaming && !it.note && it.id !in onPage && !looksLikeAnswer(shownText(it.text))
+    }
+    val body = after.filter { it !== pending && (it.note || shownText(it.text).isNotBlank()) }
+    body.forEach { if (!it.note) onPage += it.id }
+    // The line is busy while Owly works on steps or thinks, not while its answer is coming.
+    val writing = body.lastOrNull()?.let { it.streaming && !it.note } == true
+    val working = item.running && !writing
+    val said = pending?.let { shownText(it.text).lineSequence().firstOrNull { l -> l.isNotBlank() }?.trim()?.trimEnd(':', '.', '…', ' ')?.take(90)?.ifEmpty { null } }
+
     Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(OwlexSpace.sm)) {
-        parts.forEachIndexed { index, part ->
-            when (part) {
-                is Part.Words -> androidx.compose.runtime.key(part.message.id) { Words(part.message, onOpenCode) }
-                is Part.Note -> Text(part.message.text, Modifier.fillMaxWidth(), style = OwlexType.Body,
-                    color = if (part.message.failed) OwlexColors.Error else OwlexColors.TextTertiary)
-                is Part.Steps -> androidx.compose.runtime.key("steps-" + part.steps.first().id) {
-                    val live = item.running && index == parts.lastIndex
-                    // One step shows as itself; more go in a group that is open while it runs
-                    // and closes to one line once done.
-                    if (part.steps.size == 1) Step(part.steps.first(), onOpenCode)
-                    else StepGroup(part.steps, live, onOpenCode, onOpened)
-                }
+        if (steps.isNotEmpty()) {
+            Activity(item.key, steps, running = working, said = said, status = pending?.status, onOpenCode = onOpenCode, onOpened = onOpened)
+        } else if (working) {
+            Working(said ?: pending?.status ?: messages.lastOrNull { it.streaming }?.status)
+        }
+        body.forEach { m ->
+            androidx.compose.runtime.key(m.id) {
+                if (m.note) Text(m.text, Modifier.fillMaxWidth(), style = OwlexType.Body,
+                    color = if (m.failed) OwlexColors.Error else OwlexColors.TextTertiary)
+                else Words(m, onOpenCode)
             }
         }
-        // Waiting for Google, or between steps: one line that says what is going on.
-        // (While words are on their way, the words' own place shows it.)
-        if (item.running && (current == null || !current.streaming || current.note)) Working(current?.id ?: item.messages.size.toLong())
-        // What this answer changed in files: a card that opens to the list, and Review.
-        val changes = item.messages.filter { it.mcpTool in com.owlex.ai.llm.FileTools.CHANGES && it.exitCode == 0 && !it.undone }
-        if (!item.running && changes.isNotEmpty()) ChangesCard(changes, onOpenCode)
-        if (!item.running && item.messages.isNotEmpty()) {
-            val failed = item.isLast && item.messages.last().failed
-            val words = item.messages.filter { !it.tool && !it.note }.joinToString("\n\n") { shownText(it.text) }.trim()
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        // What this answer changed in files, in one line.
+        val changes = messages.filter { it.mcpTool in com.owlex.ai.llm.FileTools.CHANGES && it.exitCode == 0 && !it.undone }
+        if (!item.running && changes.isNotEmpty()) {
+            val files = changes.mapNotNull { it.file }.distinct().size
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Iconsax.Document, null, Modifier.size(14.dp), tint = OwlexColors.TextTertiary)
+                Spacer(Modifier.width(6.dp))
+                Text(if (files == 1) "Changed 1 file" else "Changed $files files", style = OwlexType.Hint, color = OwlexColors.TextSecondary)
+                Spacer(Modifier.width(6.dp))
+                Counts(changes.sumOf { it.added }, changes.sumOf { it.removed })
+            }
+        }
+        // The buttons come once, when everything is done.
+        if (!item.running && messages.isNotEmpty()) {
+            val failed = item.isLast && messages.last().failed
+            val words = messages.filter { !it.tool && !it.note }.joinToString("\n\n") { shownText(it.text) }.trim()
+            Row(Modifier.offset(x = if (failed) 0.dp else (-8).dp), verticalAlignment = Alignment.CenterVertically) {
                 if (failed) {
                     Row(
                         Modifier.clip(RoundedCornerShape(50)).background(OwlexColors.Fill).clickable(onClick = onRetry)
@@ -437,8 +449,8 @@ private fun AnswerView(
                         Spacer(Modifier.width(6.dp))
                         Text("Try again", style = OwlexType.Body, color = OwlexColors.TextPrimary)
                     }
+                    Spacer(Modifier.width(OwlexSpace.xs))
                 }
-                Spacer(Modifier.weight(1f))
                 if (words.isNotBlank()) ReplyAction(Iconsax.Copy, "Copy") {
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Owly", words))
                     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
@@ -449,55 +461,17 @@ private fun AnswerView(
     }
 }
 
-/** "2 files changed +309 −0", and Review: a tap lists each file with its counts. */
-@Composable
-private fun ChangesCard(changes: List<ChatMessage>, onOpenCode: (() -> Unit)?) {
-    var open by rememberSaveable(changes.first().id) { mutableStateOf(false) }
-    val files = changes.groupBy { it.file.orEmpty() }
-    val shape = RoundedCornerShape(12.dp)
-    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
-        Column(Modifier.fillMaxWidth().clip(shape).border(OwlexSize.Hairline, OwlexColors.Border, shape).animateContentSize()) {
-            Row(
-                Modifier.fillMaxWidth().clickable { open = !open }.padding(start = OwlexSpace.md, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(if (files.size == 1) "1 file changed" else "${files.size} files changed", style = OwlexType.Body, color = OwlexColors.TextSecondary)
-                Spacer(Modifier.width(6.dp))
-                Counts(changes.sumOf { it.added }, changes.sumOf { it.removed })
-                Spacer(Modifier.width(4.dp))
-                val turn by animateFloatAsState(if (open) 0f else -90f, label = "chevron")
-                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(turn), tint = OwlexColors.TextTertiary)
-                Spacer(Modifier.weight(1f))
-                if (onOpenCode != null) SmallPill(Iconsax.Document, "Review", onOpenCode)
-            }
-            if (open) files.forEach { (path, list) ->
-                Box(Modifier.fillMaxWidth().height(OwlexSize.Hairline).background(OwlexColors.Border))
-                Row(Modifier.fillMaxWidth().padding(horizontal = OwlexSpace.md, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Iconsax.Document, null, Modifier.size(14.dp), tint = OwlexColors.TextTertiary)
-                    Spacer(Modifier.width(6.dp))
-                    Text(path.substringAfterLast('/'), style = MonoStyle.copy(fontSize = 13.sp), color = OwlexColors.TextPrimary, maxLines = 1)
-                    Spacer(Modifier.width(6.dp))
-                    Text(path.substringBeforeLast('/', ""), Modifier.weight(1f), style = MonoStyle, color = OwlexColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Counts(list.sumOf { it.added }, list.sumOf { it.removed })
-                }
-            }
-        }
-    }
-}
-
 /** Some of Owly's words, coming in at a steady pace; a file it is writing shows as it comes. */
 @Composable
 private fun Words(message: ChatMessage, onOpenCode: (() -> Unit)?) {
     val shown = smoothText(message.id, shownText(message.text), message.streaming)
     val live = if (message.streaming) remember(message.text) { liveWriteOf(message.text) } else null
+    if (shown.isBlank() && live == null) {
+        // The words are on their way: a moment before the first letters show.
+        if (message.streaming) Working(message.status)
+        return
+    }
     Column(Modifier.fillMaxWidth()) {
-        // "Thinking for 4s" while it thinks, then "Thought for 6s" above what it wrote.
-        ThoughtRow(message)
-        if (shown.isBlank() && live == null) {
-            // Words on their way (not yet shown): the line keeps saying it is working.
-            if (message.streaming && message.text.isNotBlank()) Working(message.id, message.status)
-            return@Column
-        }
         if (shown.isNotBlank()) SelectionContainer { MarkdownView(shown) }
         if (live != null) LiveFile(message.id, live.first, live.second, message.cwd, onOpenCode)
     }
@@ -521,34 +495,31 @@ private fun actionOf(command: String): Action {
     return Action.Command
 }
 
-/** "Explored 2 files, ran commands, edited app.py": what a group of steps did, once done. */
-private fun summary(steps: List<ChatMessage>): String {
-    val tools = steps.filter { it.tool && it.mcpTool != "undo" }
-    val looked = mutableSetOf<String>(); val edited = mutableSetOf<String>()
-    var commands = 0; var folders = 0
-    val used = tools.mapNotNull { it.mcpTool }.filter { it !in com.owlex.ai.llm.FileTools.NAMES }.map(::connectorName).distinct()
+/** "Ran 3 commands, wrote 2 files, created a folder". */
+private fun summary(tools: List<ChatMessage>): String {
+    var commands = 0; var files = 0; var folders = 0
+    val used = tools.mapNotNull { it.mcpTool }.filter { it !in com.owlex.ai.llm.FileTools.NAMES && it != "undo" }.map(::connectorName).distinct()
     val asked = tools.filter { it.questions != null }.sumOf { q -> runCatching { org.json.JSONArray(q.questions).length() }.getOrDefault(1) }
-    tools.filter { it.mcpTool in com.owlex.ai.llm.FileTools.NAMES }.forEach {
-        val name = it.file?.substringAfterLast('/')?.ifEmpty { null } ?: it.command.orEmpty()
-        if (it.mcpTool in com.owlex.ai.llm.FileTools.CHANGES) edited += name else looked += name
-    }
+    var changed = 0; var read = 0
+    tools.filter { it.mcpTool in com.owlex.ai.llm.FileTools.NAMES }.forEach { if (it.mcpTool in com.owlex.ai.llm.FileTools.CHANGES) changed++ else read++ }
+    files += changed
     tools.filter { it.mcpTool == null && it.questions == null }.forEach {
-        when (val a = actionOf(it.command.orEmpty())) {
-            is Action.WriteFile -> edited += a.path.substringAfterLast('/')
+        when (actionOf(it.command.orEmpty())) {
+            is Action.WriteFile -> files++
             is Action.MakeDir -> folders++
             Action.Command -> commands++
         }
     }
-    fun files(names: Set<String>) = if (names.size == 1) names.first() else "${names.size} files"
+    fun count(n: Int, one: String, many: String) = if (n == 1) one else "$n $many"
     val parts = buildList {
-        if (looked.isNotEmpty()) add("explored " + files(looked))
-        if (commands > 0) add("ran " + if (commands == 1) "a command" else "commands")
-        if (edited.isNotEmpty()) add("edited " + files(edited))
-        if (folders > 0) add("created " + if (folders == 1) "a folder" else "$folders folders")
+        if (commands > 0) add("ran " + count(commands, "a command", "commands"))
+        if (files > 0) add("wrote " + count(files, "a file", "files"))
+        if (folders > 0) add("created " + count(folders, "a folder", "folders"))
+        if (read > 0) add("looked at " + count(read, "a file", "files"))
         if (used.isNotEmpty()) add("used " + used.joinToString(", "))
-        if (asked > 0) add("asked " + if (asked == 1) "a question" else "$asked questions")
+        if (asked > 0) add("asked " + count(asked, "a question", "questions"))
     }
-    return parts.joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Done" }
+    return parts.joinToString(", ").replaceFirstChar { it.uppercase() }.ifEmpty { "Worked" }
 }
 
 /** One step's line while it happens: "Running `python3 app.py`", "Writing app.py". */
@@ -556,8 +527,7 @@ private fun liveLabel(step: ChatMessage): String = when {
     step.permission == "ask" -> "Waiting for your permission"
     step.questions != null -> "Waiting for your answers"
     step.tool && step.mcpTool?.endsWith(".add_connector") == true -> step.status ?: "Adding ${connectorName(step.mcpTool)}"
-    step.tool && step.mcpTool in com.owlex.ai.llm.FileTools.CHANGES -> "Editing ${step.file?.substringAfterLast('/') ?: "files"}"
-    step.tool && step.mcpTool in com.owlex.ai.llm.FileTools.NAMES -> "Exploring"
+    step.tool && step.mcpTool in com.owlex.ai.llm.FileTools.NAMES -> "Working on ${step.file?.substringAfterLast('/') ?: "files"}"
     step.tool && step.mcpTool != null -> "Using ${connectorName(step.mcpTool)}"
     step.tool -> when (val a = actionOf(step.command.orEmpty())) {
         is Action.WriteFile -> "Writing ${a.path.substringAfterLast('/')}"
@@ -567,221 +537,103 @@ private fun liveLabel(step: ChatMessage): String = when {
     else -> liveWriteOf(step.text)?.let { "Writing ${it.first.substringAfterLast('/')}" } ?: step.status ?: "Thinking"
 }
 
-/** One step: its title line, and what it did when opened. */
-@Composable
-private fun Step(step: ChatMessage, onOpenCode: (() -> Unit)?) {
-    if (step.mcpTool == "undo") return
-    if (step.tool) { ToolStep(step); return }
-    val said = smoothText(step.id, shownText(step.text), step.streaming)
-    val live = if (step.streaming) remember(step.text) { liveWriteOf(step.text) } else null
-    if (said.isBlank() && live == null) return
-    Column(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 4.dp)) {
-        if (said.isNotBlank()) SelectionContainer { MarkdownView(said, color = OwlexColors.TextSecondary) }
-        if (live != null) LiveFile(step.id, live.first, live.second, step.cwd, onOpenCode)
-    }
-}
-
-
-/** "12s", "1m 3s", "1h 2m 5s": how long something took or has been going. */
-internal fun elapsed(ms: Long): String {
-    val s = maxOf(0L, ms / 1000)
-    val h = s / 3600; val m = s % 3600 / 60; val r = s % 60
-    return when { h > 0 -> "${h}h ${m}m ${r}s"; m > 0 -> "${m}m ${r}s"; else -> "${r}s" }
-}
-
-/** Seconds since this first showed, ticking once a second while [live]. */
-@Composable
-private fun secondsSince(key: Any, live: Boolean): Long {
-    val start = remember(key) { System.currentTimeMillis() }
-    var now by remember(key) { mutableStateOf(System.currentTimeMillis()) }
-    LaunchedEffect(key, live) {
-        while (live) { now = System.currentTimeMillis(); kotlinx.coroutines.delay(1000) }
-    }
-    return (now - start) / 1000
-}
-
-/** Text with a light passing over it while [active]: something is happening now. */
-@Composable
-private fun ShimmerText(
-    text: String,
-    modifier: Modifier = Modifier,
-    active: Boolean = true,
-    style: TextStyle = OwlexType.Body,
-    color: androidx.compose.ui.graphics.Color = OwlexColors.TextTertiary
-) {
-    if (!active) {
-        Text(text, modifier, style = style, color = color, maxLines = 1, overflow = TextOverflow.Ellipsis)
-        return
-    }
-    val transition = rememberInfiniteTransition(label = "shimmer")
-    val x by transition.animateFloat(
-        initialValue = -1f, targetValue = 2f,
-        animationSpec = infiniteRepeatable(tween(1600, easing = androidx.compose.animation.core.LinearEasing)), label = "x"
-    )
-    val light = OwlexColors.TextPrimary
-    var width by remember { mutableStateOf(1f) }
-    val brush = androidx.compose.ui.graphics.Brush.linearGradient(
-        0f to color, 0.4f to color, 0.5f to light, 0.6f to color, 1f to color,
-        start = androidx.compose.ui.geometry.Offset(x * width - width, 0f),
-        end = androidx.compose.ui.geometry.Offset(x * width + width, 0f)
-    )
-    Text(
-        text,
-        modifier.onSizeChanged { width = it.width.toFloat().coerceAtLeast(1f) },
-        style = style.copy(brush = brush),
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis
-    )
-}
-
-/** A label that changes softly: the old one fades as the new one comes. */
-@Composable
-private fun LiveLabel(text: String, modifier: Modifier = Modifier, active: Boolean = true) {
-    AnimatedContent(
-        targetState = text,
-        modifier = modifier,
-        transitionSpec = { fadeIn(tween(220)) togetherWith fadeOut(tween(160)) },
-        // A counter going up is not a new label: it changes in place.
-        contentKey = { it.replace(Regex("\\d+"), "#") },
-        label = "label"
-    ) { ShimmerText(it, active = active) }
-}
-
 /**
- * The title of one step, the same for every kind: a grey verb ("Ran", "Edited"), what it
- * worked on in code letters, anything after it, and a chevron when there is more to see.
+ * The work behind one answer, folded into a line: while it runs, what it is doing now;
+ * afterwards, a summary. A tap opens the timeline of everything it said, ran and wrote.
  */
 @Composable
-private fun StepTitle(
-    verb: String,
-    target: String,
+private fun Activity(
+    key: Any,
+    steps: List<ChatMessage>,
     running: Boolean,
-    failed: Boolean,
-    expanded: Boolean,
-    onToggle: (() -> Unit)?,
-    trailing: @Composable () -> Unit = {}
+    said: String?,
+    status: String?,
+    onOpenCode: (() -> Unit)?,
+    onOpened: () -> Unit = {}
 ) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(8.dp))
-            .then(if (onToggle != null) Modifier.clickable(onClick = onToggle) else Modifier)
-            .heightIn(min = 32.dp)
-            .padding(horizontal = 4.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ShimmerText(verb, active = running, color = OwlexColors.TextTertiary)
-        Spacer(Modifier.width(6.dp))
-        Text(
-            target,
-            Modifier.weight(1f, fill = false),
-            style = MonoStyle.copy(fontSize = 13.sp),
-            color = if (failed) OwlexColors.Error else OwlexColors.TextSecondary,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        trailing()
-        if (onToggle != null) {
-            Spacer(Modifier.width(4.dp))
-            val turn by animateFloatAsState(if (expanded) 0f else -90f, label = "chevron")
-            Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(turn), tint = OwlexColors.TextTertiary)
-        }
-    }
-}
+    var open by rememberSaveable(key.toString()) { mutableStateOf(false) }
+    val rotation by animateFloatAsState(if (open) 180f else 0f, label = "chevron")
+    val tools = steps.filter { it.tool }
+    val failed = tools.count { !it.streaming && it.exitCode != null && it.exitCode != 0 }
+    val current = steps.lastOrNull { it.streaming }
+    // While it works: what it does now, or what it just said it will do.
+    val title = if (running) current?.takeIf { it.tool || said == null }?.let(::liveLabel) ?: said ?: status ?: "Thinking" else summary(tools)
 
-/**
- * What the model thought before it wrote: "Thinking for 4s" while it thinks, then
- * "Thought for 6s", which opens to Google's summary of the thinking.
- */
-@Composable
-private fun ThoughtRow(message: ChatMessage) {
-    val thinking = message.streaming && message.text.isBlank()
-    if (!thinking && message.thoughts.isNullOrBlank()) return
-    var open by rememberSaveable(message.id) { mutableStateOf(false) }
-    val seconds = secondsSince(message.id, thinking)
-    val canOpen = !message.thoughts.isNullOrBlank()
     Column(Modifier.fillMaxWidth()) {
         Row(
             Modifier
                 .clip(RoundedCornerShape(8.dp))
-                .then(if (canOpen) Modifier.clickable { open = !open } else Modifier)
-                .heightIn(min = 32.dp)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
+                .clickable { open = !open; if (open) onOpened() }
+                .padding(vertical = 4.dp, horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            val label = when {
-                thinking && message.status != null -> message.status
-                thinking -> if (seconds >= 1) "Thinking for ${seconds}s" else "Thinking"
-                message.thoughtMs > 0 -> "Thought for ${maxOf(1, message.thoughtMs / 1000)}s"
-                else -> "Thought process"
+            if (running) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 1.5.dp, color = OwlexColors.TextTertiary)
+            } else {
+                Icon(Iconsax.Terminal, null, Modifier.size(16.dp), tint = OwlexColors.TextTertiary)
             }
-            LiveLabel(label, active = thinking)
-            if (canOpen) {
-                Spacer(Modifier.width(4.dp))
-                val turn by animateFloatAsState(if (open) 0f else -90f, label = "chevron")
-                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(turn), tint = OwlexColors.TextTertiary)
-            }
-        }
-        AnimatedVisibility(open && canOpen) {
-            Box(Modifier.fillMaxWidth().padding(start = 12.dp, top = 2.dp, bottom = 6.dp)) {
-                SelectionContainer { MarkdownView(message.thoughts.orEmpty(), color = OwlexColors.TextTertiary) }
-            }
-        }
-    }
-}
-
-/**
- * Steps done one after another, in one group as the app that inspired this does it:
- * while they run, the group is open, its title says what happens now with a light
- * passing over it and the time so far; once done it closes to one line, "Explored 2
- * files, ran commands, edited app.py", which opens again with a tap.
- */
-@Composable
-private fun StepGroup(steps: List<ChatMessage>, running: Boolean, onOpenCode: (() -> Unit)?, onOpened: () -> Unit) {
-    var opened by rememberSaveable(steps.first().id) { mutableStateOf(false) }
-    val open = running || opened
-    val current = steps.lastOrNull { it.streaming }
-    val waiting = steps.any { it.permission == "ask" || (it.streaming && it.questions != null) }
-    val seconds = secondsSince(steps.first().id, running)
-    val title = if (running) current?.let(::liveLabel) ?: "Working" else summary(steps)
-    val failed = steps.count { !it.streaming && it.exitCode != null && it.exitCode != 0 }
-    val scroll = rememberScrollState()
-    // While it runs, the newest step stays in sight.
-    LaunchedEffect(running, steps.size, current?.output?.length) { if (running) scroll.animateScrollTo(scroll.maxValue) }
-    Column(Modifier.fillMaxWidth().animateContentSize()) {
-        Row(
-            Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(8.dp))
-                .clickable(enabled = !running) { opened = !opened; if (opened) onOpened() }
-                .heightIn(min = 32.dp)
-                .padding(horizontal = 4.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            LiveLabel(title, Modifier.weight(1f, fill = false), active = running && !waiting)
-            if (running && seconds >= 1) {
-                Spacer(Modifier.width(6.dp))
-                Text(elapsed(seconds * 1000), style = OwlexType.Body, color = OwlexColors.TextTertiary)
-            }
+            Spacer(Modifier.width(OwlexSpace.xs))
+            Text(
+                title + if (running && !title.endsWith("…")) "…" else "",
+                Modifier.weight(1f, fill = false),
+                style = OwlexType.Body,
+                color = OwlexColors.TextSecondary,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
             if (!running && failed > 0) {
                 Spacer(Modifier.width(6.dp))
                 Text("$failed failed", style = OwlexType.Hint, color = OwlexColors.Error)
             }
-            if (!running) {
-                Spacer(Modifier.width(4.dp))
-                val turn by animateFloatAsState(if (open) 0f else -90f, label = "chevron")
-                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(turn), tint = OwlexColors.TextTertiary)
+            Spacer(Modifier.width(4.dp))
+            Icon(Iconsax.ChevronDown, if (open) "Hide" else "Show", Modifier.size(16.dp).rotate(rotation), tint = OwlexColors.TextTertiary)
+        }
+        AnimatedVisibility(open) {
+            Column(Modifier.fillMaxWidth().padding(top = OwlexSpace.xs)) {
+                steps.forEachIndexed { index, step -> Step(step, isLast = index == steps.lastIndex, onOpenCode) }
             }
         }
-        if (open) {
-            Column(
-                Modifier
-                    .fillMaxWidth()
-                    .heightIn(max = 500.dp)
-                    .verticalScroll(scroll)
-                    .padding(start = 8.dp)
+
+    }
+}
+
+/** One entry of the timeline: an icon on a thin line, then the step. */
+@Composable
+private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) {
+    val said = if (step.tool) "" else smoothText(step.id, shownText(step.text), step.streaming)
+    val live = if (!step.tool && step.streaming) remember(step.text) { liveWriteOf(step.text) } else null
+    if (!step.tool && said.isBlank() && live == null) return
+    if (step.mcpTool == "undo") return
+    val isFile = step.mcpTool in com.owlex.ai.llm.FileTools.NAMES
+    val brand = step.mcpTool?.takeIf { !isFile }?.let(::brandOf)
+    val icon = when {
+        brand != null -> brand.icon
+        isFile -> if (step.mcpTool == com.owlex.ai.llm.FileTools.LIST || step.mcpTool == com.owlex.ai.llm.FileTools.SEARCH) Iconsax.Folder else Iconsax.Document
+        step.questions != null -> Iconsax.Question
+        !step.tool -> Iconsax.MessageText
+        else -> when (actionOf(step.command.orEmpty())) {
+            is Action.WriteFile -> Iconsax.Document
+            is Action.MakeDir -> Iconsax.Folder
+            Action.Command -> Iconsax.Terminal
+        }
+    }
+    val line = OwlexColors.Border
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
+        Box(Modifier.width(22.dp).fillMaxHeight(), contentAlignment = Alignment.TopCenter) {
+            if (!isLast) Box(Modifier.padding(top = 22.dp).width(1.dp).fillMaxHeight().background(line))
+            Box(
+                Modifier.padding(top = 2.dp).size(20.dp).clip(CircleShape).background(OwlexColors.Fill),
+                contentAlignment = Alignment.Center
             ) {
-                steps.forEach { step -> Step(step, onOpenCode) }
+                Icon(icon, null, Modifier.size(12.dp), tint = brand?.color?.takeIf { it.luminance() in 0.12f..0.85f } ?: if (brand != null) OwlexColors.TextPrimary else OwlexColors.TextTertiary)
+            }
+        }
+        Spacer(Modifier.width(OwlexSpace.sm))
+        Column(Modifier.weight(1f).padding(bottom = OwlexSpace.md)) {
+            if (step.tool) ToolStep(step)
+            else {
+                if (said.isNotBlank()) SelectionContainer { MarkdownView(said, color = OwlexColors.TextSecondary) }
+                if (live != null) LiveFile(step.id, live.first, live.second, step.cwd, onOpenCode)
             }
         }
     }
@@ -802,13 +654,37 @@ private fun ToolStep(step: ChatMessage) {
     val expanded = open || running
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(Modifier.fillMaxWidth()) {
-            val (verb, target) = when (action) {
-                is Action.WriteFile -> (if (running) "Writing" else if (action.append) "Added to" else "Wrote") to action.path
-                is Action.MakeDir -> (if (running) "Creating" else "Created") to action.path
-                Action.Command -> (when { running -> "Running"; step.exitCode == null -> "Stopped"; else -> "Ran" }) to
-                    command.lineSequence().first().let { if (command.contains('\n')) "$it …" else it }
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !running) { open = !open }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val (verb, target) = when (action) {
+                    is Action.WriteFile -> (if (running) "Writing" else if (action.append) "Added to" else "Wrote") to action.path
+                    is Action.MakeDir -> (if (running) "Creating" else "Created") to action.path
+                    Action.Command -> (when { running -> "Running"; step.exitCode == null -> "Stopped"; else -> "Ran" }) to
+                        command.lineSequence().first().let { if (command.contains('\n')) "$it …" else it }
+                }
+                Text(verb, style = OwlexType.Body, color = OwlexColors.TextSecondary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    target,
+                    Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(OwlexColors.Fill)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = MonoStyle.copy(fontSize = 13.sp),
+                    color = if (failed) OwlexColors.Error else OwlexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(
+                    Iconsax.ChevronDown, null,
+                    Modifier.size(14.dp).rotate(if (expanded) 0f else -90f),
+                    tint = OwlexColors.TextTertiary
+                )
             }
-            StepTitle(verb, target, running, failed, expanded, onToggle = if (running) null else ({ open = !open }))
             AnimatedVisibility(expanded) {
                 when (action) {
                     is Action.WriteFile -> FileBox(step, action)
@@ -960,23 +836,33 @@ private fun ReplyAction(icon: ImageVector, description: String, onClick: () -> U
     }
 }
 
-/**
- * The line at the end while Owly works and nothing else shows it: "Working", then after a
- * few seconds "Thinking…", then "Thinking (12s)…", with a light passing over it. A line from
- * the app (Google busy, trying again) shows instead.
- */
+/** The clay star that breathes while Owly thinks, then "Thinking…". */
 @Composable
-private fun Working(key: Any, status: String? = null) {
-    val seconds = secondsSince(key, true)
-    val label = status ?: when {
-        seconds >= 10 -> "Thinking (${seconds}s)…"
-        seconds >= 4 -> "Thinking…"
-        else -> "Working"
-    }
-    Box(Modifier.heightIn(min = 32.dp).padding(horizontal = 4.dp), contentAlignment = Alignment.CenterStart) {
-        LiveLabel(label)
+private fun Working(status: String? = null) {
+    val transition = rememberInfiniteTransition(label = "working")
+    val scale by transition.animateFloat(
+        initialValue = 0.75f, targetValue = 1.1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse), label = "pulse"
+    )
+    val dots by transition.animateFloat(
+        initialValue = 0f, targetValue = 4f,
+        animationSpec = infiniteRepeatable(tween(1400)), label = "dots"
+    )
+    Row(Modifier.padding(vertical = OwlexSpace.xxs), verticalAlignment = Alignment.CenterVertically) {
+        Icon(
+            Iconsax.MagicStar, null,
+            Modifier.size(22.dp).graphicsLayer { scaleX = scale; scaleY = scale },
+            tint = OwlexColors.Accent
+        )
+        Spacer(Modifier.width(OwlexSpace.xs))
+        Text(
+            status ?: ("Thinking" + ".".repeat(dots.toInt().coerceAtMost(3))),
+            style = OwlexType.Body,
+            color = OwlexColors.TextTertiary
+        )
     }
 }
+
 
 /**
  * A reply's text as it is shown. What Google sends is kept by the app as it arrives, and
@@ -1165,7 +1051,19 @@ private fun FileToolStep(step: ChatMessage) {
     }
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(Modifier.fillMaxWidth()) {
-            StepTitle(verb, target, running, failed, open, onToggle = if (running) null else ({ open = !open })) {
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !running) { open = !open }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(verb, style = OwlexType.Body, color = OwlexColors.TextSecondary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    target,
+                    Modifier.weight(1f, fill = false).clip(RoundedCornerShape(6.dp)).background(OwlexColors.Fill).padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = MonoStyle.copy(fontSize = 13.sp),
+                    color = if (failed) OwlexColors.Error else OwlexColors.TextPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
                 if (change && !running && !failed) {
                     Spacer(Modifier.width(6.dp))
                     Counts(step.added, step.removed)
@@ -1174,6 +1072,8 @@ private fun FileToolStep(step: ChatMessage) {
                     Spacer(Modifier.width(6.dp))
                     Text("undone", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
                 }
+                Spacer(Modifier.width(4.dp))
+                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(if (open) 0f else -90f), tint = OwlexColors.TextTertiary)
             }
             AnimatedVisibility(open) {
                 Column(Modifier.fillMaxWidth().padding(top = OwlexSpace.xs)) {
@@ -1255,8 +1155,27 @@ private fun ConnectorStep(step: ChatMessage) {
     val expanded = open || running
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(Modifier.fillMaxWidth()) {
-            StepTitle(if (running) "Using" else "Used", connectorName(full) + " · " + full.substringAfter('.'), running, failed, expanded,
-                onToggle = if (running) null else ({ open = !open }))
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !running) { open = !open }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(if (running) "Using" else "Used", style = OwlexType.Body, color = OwlexColors.TextSecondary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    connectorName(full) + " · " + full.substringAfter('.'),
+                    Modifier
+                        .weight(1f, fill = false)
+                        .clip(RoundedCornerShape(6.dp))
+                        .background(OwlexColors.Fill)
+                        .padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = MonoStyle.copy(fontSize = 13.sp),
+                    color = if (failed) OwlexColors.Error else OwlexColors.TextPrimary,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(if (expanded) 0f else -90f), tint = OwlexColors.TextTertiary)
+            }
             AnimatedVisibility(expanded) {
                 val shape = RoundedCornerShape(12.dp)
                 Column(

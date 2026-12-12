@@ -123,12 +123,6 @@ object Gemini {
     }
 
     /** Gemini's own function calling: not for Gemma and the speech models. */
-    private val noThoughts = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-
-    /** Gemini 2.5 and newer think before answering, and can share a summary of it. */
-    fun thinks(modelId: String): Boolean =
-        modelId !in noThoughts && Regex("""^gemini-(2\.5|[3-9])""").containsMatchIn(modelId) && "image" !in modelId && "tts" !in modelId && "live" !in modelId
-
     fun canCallFunctions(modelId: String): Boolean = !modelId.startsWith("gemma") && "transcribe" !in modelId
 
     /** How one model did when tried: [kept] false when it was removed from the list. */
@@ -321,9 +315,7 @@ object Gemini {
          * Functions the model may call (Gemini's own function calling). A call comes back in
          * the text as a fenced block, ```mcp {"tool": name, "arguments": {…}}```, as if written.
          */
-        functions: JSONArray? = null,
-        /** The model's thinking so far (Google's short summary of it), for models that think. */
-        onThought: (String) -> Unit = {}
+        functions: JSONArray? = null
     ): String = withContext(Dispatchers.IO) {
         val key = key() ?: error("Add your Google AI key in Settings first.")
         val body = JSONObject()
@@ -356,14 +348,10 @@ object Gemini {
         flush()
         body.put("contents", contents)
         body.put("generationConfig", JSONObject().put("temperature", temperature.toDouble()).put("maxOutputTokens", 32768))
-        // Models that think send a short summary of it, shown as "Thought for 5s".
-        var withThoughts = thinks(modelId)
-        if (withThoughts) body.getJSONObject("generationConfig").put("thinkingConfig", JSONObject().put("includeThoughts", true))
         if (functions != null && functions.length() > 0) body.put("tools", JSONArray().put(JSONObject().put("functionDeclarations", functions)))
 
         val started = System.currentTimeMillis()
         val text = StringBuilder()
-        val thoughts = StringBuilder()
         var firstAt = 0L
         var stopped = false
         var usedTokens = 0
@@ -371,13 +359,12 @@ object Gemini {
         // A reply Google ends early (cut off in the middle of a code block) is asked to go on
         // from where it stopped, a few times at most.
         while (true) {
-        fun payloadOf() = if (piece == 0) body.toString() else JSONObject(body.toString()).apply {
+        val payload = if (piece == 0) body.toString() else JSONObject(body.toString()).apply {
             val more = getJSONArray("contents")
             more.put(JSONObject().put("role", "model").put("parts", JSONArray().put(JSONObject().put("text", text.toString()))))
             more.put(JSONObject().put("role", "user").put("parts", JSONArray().put(JSONObject().put("text",
                 "Your reply was cut off. Continue it exactly from the last character, with no repetition and nothing before it."))))
         }.toString()
-        var payload = payloadOf()
         val before = text.length
         var finish = ""
         var ratings = ""
@@ -398,15 +385,6 @@ object Gemini {
             } catch (e: java.io.IOException) {
                 AppLog.w(TAG, "$modelId: connection failed: ${e.message}")
                 Busy("Could not reach Google: ${e.message ?: e.javaClass.simpleName}")
-            }
-            // A model that will not show its thinking: asked again without it.
-            if (withThoughts && problem is IllegalStateException && problem.message.orEmpty().contains("think", true)) {
-                AppLog.w(TAG, "$modelId does not share its thinking; asking without it")
-                noThoughts += modelId
-                withThoughts = false
-                body.getJSONObject("generationConfig").remove("thinkingConfig")
-                payload = payloadOf()
-                continue
             }
             if (problem !is Busy || attempt >= RETRY_SECONDS.size) { onWait(null); throw problem }
             val wait = RETRY_SECONDS[attempt++]
@@ -437,11 +415,7 @@ object Gemini {
                     val parts = candidate.optJSONObject("content")?.optJSONArray("parts") ?: continue
                     for (i in 0 until parts.length()) {
                         val part = parts.getJSONObject(i)
-                        if (part.optBoolean("thought")) {
-                            val t = part.optString("text")
-                            if (t.isNotEmpty()) { thoughts.append(t); onThought(thoughts.toString()) }
-                            continue
-                        }
+                        if (part.optBoolean("thought")) continue
                         val call = part.optJSONObject("functionCall")
                         if (call != null) {
                             val block = JSONObject().put("tool", call.optString("name")).put("arguments", call.optJSONObject("args") ?: JSONObject())
