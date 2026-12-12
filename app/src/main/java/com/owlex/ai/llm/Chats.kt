@@ -801,8 +801,9 @@ class ChatController(
             "the input: " + (if (native) "call $TASKS_TOOL" else "write a fenced block marked tasks holding the JSON") +
             " with the whole list each time, in the same reply as the step's own command or tool call (both at once; " +
             "never the list alone, each reply is a request of the user's limited quota), {\"tasks\": [{\"title\": \"Write index.html\", \"status\": \"in_progress\"}, " +
-            "{\"title\": \"Run the server\", \"status\": \"pending\"}]}. Status is pending, in_progress, done or failed; one task " +
-            "in_progress at a time; update it as each step starts and ends. Not for a simple answer. Mark a task done only " +
+            "{\"title\": \"Run the server\", \"status\": \"pending\"}]}. Status is pending, in_progress, done or failed. Send the " +
+            "list once at the start, then again only when a task is done or failed, together with the call for the next step: " +
+            "the next task starts by itself, so never send the list just to mark a task in progress. Not for a simple answer. Mark a task done only " +
             "after a command or tool for it really succeeded; never mark tasks done ahead of time, and for an app or site " +
             "mark the final task done only after you started it and checked that its pages answer without errors.\n\nBe truthful about what you did: never say you created, " +
             "changed, deleted, ran or reset anything unless a command or tool did it in this chat and succeeded. If a step " +
@@ -822,9 +823,16 @@ class ChatController(
             val status = t.optString("status").lowercase().let { if (it in TASK_STATES) it else "pending" }
             clean.put(JSONObject().put("title", title.take(120)).put("status", status))
         }
+        // The next task starts by itself: the first not done is in progress, so the model need
+        // not send the list (a whole request) only to say so.
+        if ((0 until clean.length()).none { clean.getJSONObject(it).getString("status") == "in_progress" }) {
+            (0 until clean.length()).firstOrNull { clean.getJSONObject(it).getString("status") == "pending" }
+                ?.let { clean.getJSONObject(it).put("status", "in_progress") }
+        }
         val done = (0 until clean.length()).count { clean.getJSONObject(it).getString("status") == "done" }
         val before = JSONArray().apply { currentTasks.forEach { (t, st) -> put(JSONObject().put("title", t).put("status", st)) } }
-        val same = clean.length() == 0 || before.toString() == clean.toString()
+        fun settled(a: JSONArray) = (0 until a.length()).map { a.getJSONObject(it).let { t -> t.getString("title") to t.getString("status").let { st -> if (st == "in_progress") "pending" else st } } }
+        val same = clean.length() == 0 || settled(before) == settled(clean)
         AppLog.i(TAG, "$name: tasks $done/${clean.length()} done${if (same) " (unchanged)" else ""}")
         val now = (0 until clean.length()).firstOrNull { clean.getJSONObject(it).getString("status") == "in_progress" }
             ?.let { clean.getJSONObject(it).getString("title") }
@@ -1047,7 +1055,7 @@ class ChatController(
         val TASKS_BLOCK = Regex("```tasks[ \\t]*\\n([\\s\\S]*?)\\n?```")
         private val TASKS_DECLARATION: JSONObject get() = JSONObject()
             .put("name", TASKS_TOOL)
-            .put("description", "Shows the user your task list for work of several steps. Send the whole list each time, with each task's status.")
+            .put("description", "Shows the user your task list for work of several steps. Send the whole list, with each task's status, at the start and when a task is done or failed, always together with the next step's own call; the next task starts by itself.")
             .put(
                 "parametersJsonSchema", JSONObject().put("type", "object").put("required", JSONArray().put("tasks")).put(
                     "properties", JSONObject().put(
