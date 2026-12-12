@@ -65,7 +65,10 @@ data class ChatMessage(
     val added: Int = 0,
     val removed: Int = 0,
     /** The change was put back by the user. */
-    val undone: Boolean = false
+    val undone: Boolean = false,
+    /** What the model thought before this part of its answer (Google's summary), and for how long. */
+    val thoughts: String? = null,
+    val thoughtMs: Long = 0
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -395,16 +398,25 @@ class ChatController(
                     }
                     val onText = { text: String ->
                         latest.set(text)
+                        val from = thinkingFrom.get()
+                        val thought = if (from > 0) System.currentTimeMillis() - from else 0L
                         // Updates still queued after the reply ended must not undo its final text.
-                        scope.launch { update(replyId) { if (it.streaming) it.copy(text = text, status = null) else it } }
+                        scope.launch { update(replyId) { if (it.streaming) it.copy(text = text, status = null, thoughtMs = if (it.thoughtMs == 0L && it.thoughts != null) thought else it.thoughtMs) else it } }
                         Unit
                     }
+                    // How long the model thought: from Google's answer to its first words or call.
+                    val thinkingFrom = java.util.concurrent.atomic.AtomicLong(0)
                     val onWait = { line: String? ->
+                        if (line == null && thinkingFrom.get() == 0L) thinkingFrom.set(System.currentTimeMillis())
                         scope.launch { update(replyId) { if (it.streaming) it.copy(status = line) else it } }
                         Unit
                     }
+                    val onThought = { thought: String ->
+                        scope.launch { update(replyId) { if (it.streaming) it.copy(thoughts = thought, status = null) else it } }
+                        Unit
+                    }
                     suspend fun ask(m: Gemini.Model, temperature: Float = Gemini.temperature()): String = try {
-                        Gemini.generate(m.id, history(m.id, prompt), temperature, stopWhen, onText, onWait, functions?.takeIf { native && m.id == model.id })
+                        Gemini.generate(m.id, history(m.id, prompt), temperature, stopWhen, onText, onWait, functions?.takeIf { native && m.id == model.id }, onThought)
                     } catch (e: IllegalStateException) {
                         // A tool's description Google will not take: once more with tools as text.
                         if (functions == null || !(e.message.orEmpty().contains("function", true) || e.message.orEmpty().contains("schema", true) ||
