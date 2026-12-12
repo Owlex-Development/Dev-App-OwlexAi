@@ -436,7 +436,17 @@ private fun AnswerView(
         }
         // The buttons come once, when everything is done.
         if (!item.running && messages.isNotEmpty()) {
-            val failed = item.isLast && messages.last().failed
+            val stopped = item.isLast && messages.last().failed
+            // Tasks still to do in the newest task list: the work stopped before the end.
+            val unfinished = item.isLast && remember(messages.lastOrNull { it.tasks != null }?.tasks) {
+                val tasks = messages.lastOrNull { it.tasks != null }?.tasks
+                runCatching {
+                    val list = org.json.JSONArray(tasks)
+                    (0 until list.length()).any { list.getJSONObject(it).optString("status") != "done" }
+                }.getOrDefault(false)
+            }
+            val goOn = unfinished || (stopped && messages.last().text.startsWith("Owly paused"))
+            val failed = stopped || goOn
             val words = messages.filter { !it.tool && !it.note }.joinToString("\n\n") { shownText(it.text) }.trim()
             Row(Modifier.offset(x = if (failed) 0.dp else (-8).dp), verticalAlignment = Alignment.CenterVertically) {
                 if (failed) {
@@ -445,9 +455,9 @@ private fun AnswerView(
                             .padding(horizontal = 14.dp, vertical = 8.dp),
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Icon(Iconsax.Refresh, null, Modifier.size(16.dp), tint = OwlexColors.TextPrimary)
+                        Icon(if (goOn) Iconsax.Play else Iconsax.Refresh, null, Modifier.size(16.dp), tint = OwlexColors.TextPrimary)
                         Spacer(Modifier.width(6.dp))
-                        Text("Try again", style = OwlexType.Body, color = OwlexColors.TextPrimary)
+                        Text(if (goOn) "Continue" else "Try again", style = OwlexType.Body, color = OwlexColors.TextPrimary)
                     }
                     Spacer(Modifier.width(OwlexSpace.xs))
                 }
@@ -455,7 +465,7 @@ private fun AnswerView(
                     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Owly", words))
                     Toast.makeText(context, "Copied", Toast.LENGTH_SHORT).show()
                 }
-                if (item.canRegenerate && !failed) ReplyAction(Iconsax.Refresh, "Write again", onRegenerate)
+                if (item.canRegenerate && !(stopped && !goOn)) ReplyAction(Iconsax.Refresh, "Write again", onRegenerate)
             }
         }
     }
@@ -649,9 +659,10 @@ private fun ToolStep(step: ChatMessage) {
     val action = remember(command) { actionOf(command) }
     val running = step.streaming
     val failed = !running && step.exitCode != null && step.exitCode != 0
-    // Open while it runs, closed once done (the next one opens), unless the user opened it.
-    var open by rememberSaveable(step.id) { mutableStateOf(false) }
-    val expanded = open || running
+    // Opens when it starts while in sight, and stays open once done: the user closes it.
+    var open by rememberSaveable(step.id) { mutableStateOf(running) }
+    LaunchedEffect(running) { if (running) open = true }
+    val expanded = open
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(Modifier.fillMaxWidth()) {
             Row(
@@ -1151,8 +1162,10 @@ private fun ConnectorStep(step: ChatMessage) {
     val full = step.mcpTool ?: return
     val running = step.streaming
     val failed = !running && step.exitCode != null && step.exitCode != 0
-    var open by rememberSaveable(step.id) { mutableStateOf(false) }
-    val expanded = open || running
+    // Opens when it starts while in sight, and stays open once done: the user closes it.
+    var open by rememberSaveable(step.id) { mutableStateOf(running) }
+    LaunchedEffect(running) { if (running) open = true }
+    val expanded = open
     CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
         Column(Modifier.fillMaxWidth()) {
             Row(

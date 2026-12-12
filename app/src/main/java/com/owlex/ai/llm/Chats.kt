@@ -269,7 +269,10 @@ class ChatController(
         val kept = turns.subList(from.coerceAtMost(maxOf(turns.size - 1, 0)), turns.size)
         val note = if (from > 0) listOf(Turn("user", "(Older messages of this chat were left out to save space.)")) else emptyList()
         // After "Try again" the last turn can be Owly's own: it is asked to go on.
-        val goOn = if (kept.lastOrNull()?.role == "assistant") listOf(Turn("user", "(Go on from where you stopped.)")) else emptyList()
+        val goOn = if (kept.lastOrNull()?.role == "assistant" || resuming) {
+            resuming = false
+            listOf(Turn("user", "(Go on from where you stopped: finish the remaining tasks, then give your answer. Do not start over or redo what is done.)"))
+        } else emptyList()
         return listOf(Turn("system", systemPrompt() + tools)) + note + kept + goOn
     }
 
@@ -338,6 +341,8 @@ class ChatController(
                 deniedNow.clear(); doneNow = 0; refusedNow = 0
                 var starting: List<String> = emptyList()
                 var failedNote = ""
+                // Set when the answer ends by itself (its last words, or a stop with a note).
+                var ended = false
                 // The model may run Linux commands: write, run what it asked, write again.
                 for (step in 0 until MAX_COMMANDS + 1) {
                     val linux = linux()
@@ -483,6 +488,7 @@ class ChatController(
                                 System.nanoTime(), fromUser = false, note = true, failed = true,
                                 text = "Owly stopped: it only kept updating the task list."
                             )
+                            ended = true
                             break
                         }
                         continue
@@ -531,6 +537,8 @@ class ChatController(
                                 text = "Nothing was changed: every step Owly tried in this answer was not allowed. You can change this in + → Permissions."
                             )
                         }
+                        // On the last step allowed, a step still asked for means the work is not done.
+                        ended = more || (RUN_BLOCK.find(written) == null && MCP_BLOCK.find(written) == null && ASK_BLOCK.find(written) == null)
                         break
                     }
 
@@ -586,6 +594,14 @@ class ChatController(
                         }
                     )
                 }
+                // Out of steps for one answer with the work not done: Continue goes on from here.
+                if (!ended) {
+                    AppLog.w(TAG, "$name: stopped after $MAX_COMMANDS steps with the work not done")
+                    messages += ChatMessage(
+                        System.nanoTime(), fromUser = false, note = true, failed = true,
+                        text = "Owly paused after $MAX_COMMANDS steps in this answer. Tap Continue to go on from here."
+                    )
+                }
             } catch (e: Gemini.Blocked) {
                 AppLog.w(TAG, "$name: blocked twice (${e.reason})")
                 messages += ChatMessage(
@@ -624,6 +640,7 @@ class ChatController(
      */
     fun retry(model: Gemini.Model?) {
         if (busy) return
+        resuming = true
         while (messages.isNotEmpty() && messages.last().let { !it.fromUser && (it.note || (!it.tool && it.text.isBlank())) }) messages.removeAt(messages.lastIndex)
         if (messages.isEmpty()) return
         AppLog.i("Chat", "$name · trying again from where it stopped")
@@ -640,6 +657,9 @@ class ChatController(
         AppLog.i("Chat", "$name · writing an answer again")
         reply(model)
     }
+
+    /** Set by Continue: the next request asks the model to go on with the work. */
+    @Volatile private var resuming = false
 
     /** Off once Google refused this chat's functions: tools are then described as text. */
     private var nativeCalls = true
