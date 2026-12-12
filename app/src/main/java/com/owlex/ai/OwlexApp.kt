@@ -19,5 +19,6 @@ class OwlexApp : Application() {
         com.owlex.ai.mcp.Mcp.init(this)
         com.owlex.ai.llm.Permissions.init(this)
         com.owlex.ai.llm.FileTools.init(this)
+        com.owlex.ai.skills.Skills.init(this)
     }
 }

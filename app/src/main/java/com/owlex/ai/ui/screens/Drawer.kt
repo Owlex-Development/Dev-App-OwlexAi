@@ -51,7 +51,7 @@ import com.owlex.ai.ui.theme.OwlexType
 import com.owlex.ai.update.UpdateManager
 
 /** Where the drawer can take the user. */
-enum class Place { Projects, Linux, Terminal, Browser, Files, Code, Connectors, Settings }
+enum class Place { Projects, Linux, Terminal, Browser, Files, Code, Connectors, Skills, Settings }
 
 /**
  * The side drawer: the wordmark and search, the apps (Chats, Projects, Linux, Terminal,
@@ -119,6 +119,10 @@ fun DrawerContent(
                     val connected by com.owlex.ai.mcp.Mcp.connectedCount.collectAsState(0)
                     DrawerRow(Iconsax.Plugin, "Connectors", false, warning = failing, connected = connected) { onOpen(Place.Connectors) }
                 }
+                item {
+                    val skills by com.owlex.ai.skills.Skills.list.collectAsState()
+                    DrawerRow(Iconsax.Lamp, "Skills", false, connected = skills.count { it.enabled }, countWord = "on") { onOpen(Place.Skills) }
+                }
                 item { DrawerRow(Iconsax.Setting, "Settings", false) { onOpen(Place.Settings) } }
                 when (updateState) {
                     is UpdateManager.State.Ready -> item {
@@ -183,7 +187,7 @@ fun DrawerContent(
 
 /** A pill row of the drawer: icon and bold label; grey when it is where the user is. */
 @Composable
-private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint: Color = OwlexColors.Icon, busy: Boolean = false, warning: Boolean = false, connected: Int = 0, onClick: () -> Unit) {
+private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint: Color = OwlexColors.Icon, busy: Boolean = false, warning: Boolean = false, connected: Int = 0, countWord: String = "connected", onClick: () -> Unit) {
     Row(
         Modifier
             .fillMaxWidth()
@@ -206,7 +210,7 @@ private fun DrawerRow(icon: ImageVector, label: String, selected: Boolean, tint:
             Spacer(Modifier.weight(1f))
             Box(Modifier.size(8.dp).clip(RoundedCornerShape(50)).background(Color(0xFF34A853)))
             Spacer(Modifier.width(6.dp))
-            Text("$connected connected", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
+            Text("$connected $countWord", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
         }
         if (busy) {
             Spacer(Modifier.width(OwlexSpace.sm))

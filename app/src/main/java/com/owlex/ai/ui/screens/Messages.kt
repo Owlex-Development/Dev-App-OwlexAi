@@ -508,7 +508,8 @@ private fun actionOf(command: String): Action {
 /** "Ran 3 commands, wrote 2 files, created a folder". */
 private fun summary(tools: List<ChatMessage>): String {
     var commands = 0; var files = 0; var folders = 0
-    val used = tools.mapNotNull { it.mcpTool }.filter { it !in com.owlex.ai.llm.FileTools.NAMES && it != "undo" }.map(::connectorName).distinct()
+    val used = tools.mapNotNull { it.mcpTool }.filter { it !in com.owlex.ai.llm.FileTools.NAMES && it != "undo" && it != SKILL_TOOL }.map(::connectorName).distinct()
+    val skills = tools.filter { it.mcpTool == SKILL_TOOL && it.exitCode == 0 }.mapNotNull { it.command }.distinct()
     val asked = tools.filter { it.questions != null }.sumOf { q -> runCatching { org.json.JSONArray(q.questions).length() }.getOrDefault(1) }
     var changed = 0; var read = 0
     tools.filter { it.mcpTool in com.owlex.ai.llm.FileTools.NAMES }.forEach { if (it.mcpTool in com.owlex.ai.llm.FileTools.CHANGES) changed++ else read++ }
@@ -527,6 +528,7 @@ private fun summary(tools: List<ChatMessage>): String {
         if (files > 0) add("wrote " + count(files, "a file", "files"))
         if (folders > 0) add("created " + count(folders, "a folder", "folders"))
         if (read > 0) add("looked at " + count(read, "a file", "files"))
+        if (skills.isNotEmpty()) add("followed " + (if (skills.size == 1) "the skill " else "the skills ") + skills.joinToString(", "))
         if (used.isNotEmpty()) add("used " + used.joinToString(", "))
         if (asked > 0) add("asked " + count(asked, "a question", "questions"))
     }
@@ -539,6 +541,7 @@ private fun liveLabel(step: ChatMessage): String = when {
     step.questions != null -> "Waiting for your answers"
     step.tool && step.mcpTool?.endsWith(".add_connector") == true -> step.status ?: "Adding ${connectorName(step.mcpTool)}"
     step.tool && step.mcpTool in com.owlex.ai.llm.FileTools.NAMES -> "Working on ${step.file?.substringAfterLast('/') ?: "files"}"
+    step.tool && step.mcpTool == SKILL_TOOL -> "Reading the skill ${step.command.orEmpty()}"
     step.tool && step.mcpTool != null -> "Using ${connectorName(step.mcpTool)}"
     step.tool -> when (val a = actionOf(step.command.orEmpty())) {
         is Action.WriteFile -> "Writing ${a.path.substringAfterLast('/')}"
@@ -616,8 +619,9 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
     if (!step.tool && said.isBlank() && live == null) return
     if (step.mcpTool == "undo") return
     val isFile = step.mcpTool in com.owlex.ai.llm.FileTools.NAMES
-    val brand = step.mcpTool?.takeIf { !isFile }?.let(::brandOf)
+    val brand = step.mcpTool?.takeIf { !isFile && it != SKILL_TOOL }?.let(::brandOf)
     val icon = when {
+        step.mcpTool == SKILL_TOOL -> Iconsax.Lamp
         brand != null -> brand.icon
         isFile -> if (step.mcpTool == com.owlex.ai.llm.FileTools.LIST || step.mcpTool == com.owlex.ai.llm.FileTools.SEARCH) Iconsax.Folder else Iconsax.Document
         step.questions != null -> Iconsax.Question
@@ -654,6 +658,7 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
 @Composable
 private fun ToolStep(step: ChatMessage) {
     if (step.mcpTool in com.owlex.ai.llm.FileTools.NAMES) { FileToolStep(step); return }
+    if (step.mcpTool == SKILL_TOOL) { SkillStep(step); return }
     if (step.mcpTool != null) { ConnectorStep(step); return }
     if (step.questions != null) { QuestionsStep(step); return }
     val command = step.command ?: return
@@ -1152,6 +1157,46 @@ private fun DiffView(path: String, before: String, after: String) {
                     Text(l.text.ifEmpty { " " }, style = MonoStyle, color = fg, softWrap = false)
                 }
                 shown++
+            }
+        }
+    }
+}
+
+private const val SKILL_TOOL = com.owlex.ai.skills.Skills.TOOL
+
+/** A skill Owly read: "Read the skill pdf"; a tap shows the instructions it followed. */
+@Composable
+private fun SkillStep(step: ChatMessage) {
+    val running = step.streaming
+    val failed = !running && step.exitCode != null && step.exitCode != 0
+    var open by rememberSaveable(step.id) { mutableStateOf(false) }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !running) { open = !open }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(if (running) "Reading the skill" else if (failed) "No skill" else "Read the skill", style = OwlexType.Body, color = OwlexColors.TextSecondary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    step.command.orEmpty(),
+                    Modifier.weight(1f, fill = false).clip(RoundedCornerShape(6.dp)).background(OwlexColors.Fill).padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = MonoStyle.copy(fontSize = 13.sp),
+                    color = if (failed) OwlexColors.Error else OwlexColors.TextPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                Spacer(Modifier.width(4.dp))
+                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(if (open) 0f else -90f), tint = OwlexColors.TextTertiary)
+            }
+            AnimatedVisibility(open) {
+                val shape = RoundedCornerShape(12.dp)
+                Box(
+                    Modifier.padding(top = OwlexSpace.xs).fillMaxWidth().clip(shape).background(OwlexColors.Fill)
+                        .border(OwlexSize.Hairline, OwlexColors.Border, shape)
+                        .heightIn(max = 360.dp).verticalScroll(rememberScrollState()).padding(OwlexSpace.md)
+                ) {
+                    SelectionContainer { MarkdownView((step.output ?: step.text).take(20_000), color = OwlexColors.TextSecondary) }
+                }
             }
         }
     }

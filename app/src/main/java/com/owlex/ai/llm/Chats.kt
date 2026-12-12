@@ -243,6 +243,7 @@ class ChatController(
                 // What Owly called is said with its result: its own call is not shown back to it (it would
                 // copy it as text), and without it the model forgot it had already done the step and did it again.
                 it.tool && it.mcpTool == "undo" -> Turn("user", it.text)
+                it.tool && it.mcpTool == com.owlex.ai.skills.Skills.TOOL -> Turn("user", "You read a skill (already done; do not read it again in this answer). " + it.text)
                 it.tool && it.mcpTool != null -> Turn("user", "You called the tool ${it.mcpTool}" +
                     (it.command?.let { c -> " with " + shortArgs(c) } ?: "") + ". Its result (already done, do not repeat it):\n" + it.text)
                 it.tool -> Turn("user", "You ran this command" + (it.command?.let { c -> ":\n" + c.take(300) + (if (c.length > 300) "…" else "") } ?: "") +
@@ -391,8 +392,11 @@ class ChatController(
                     // Owly does a step: some models only send the list again and again.
                     val listAllowed = listOnly < 2
                     val canAdd = suggestable()
-                    val functions = if (native) declarations(tools, withTasks = listAllowed, withFiles = linux != null).apply { if (canAdd.isNotEmpty()) put(suggestDeclaration(canAdd)) } else null
-                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + (if (linux != null) FileTools.prompt(native) else NO_LINUX_PROMPT) + if (listAllowed) "" else
+                    val functions = if (native) declarations(tools, withTasks = listAllowed, withFiles = linux != null).apply {
+                        if (canAdd.isNotEmpty()) put(suggestDeclaration(canAdd))
+                        com.owlex.ai.skills.Skills.declaration()?.let { put(it) }
+                    } else null
+                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + (if (linux != null) FileTools.prompt(native) else NO_LINUX_PROMPT) + com.owlex.ai.skills.Skills.prompt(native) + if (listAllowed) "" else
                         "\n\nThe task list is already shown and cannot be sent now. Do the task in progress itself: run a command or call a tool for it."
                     // A task-list update does not end the reply: it comes with the step's own call, in one request.
                     val stopWhen = { text: String ->
@@ -502,6 +506,7 @@ class ChatController(
                     if (block != null && block === useTool) {
                         val parsed = runCatching { JSONObject(useTool.groupValues[1].trim()) }.getOrNull()
                         if (parsed?.optString("tool") == ASK_TOOL) askUser(parsed.optJSONObject("arguments") ?: JSONObject())
+                        else if (parsed?.optString("tool") == com.owlex.ai.skills.Skills.TOOL) useSkill(parsed.optJSONObject("arguments") ?: JSONObject(), linux)
                         else if (linux != null && parsed != null && fileToolOf(parsed) != null) useFileTool(linux, fileToolOf(parsed)!!, parsed.optJSONObject("arguments") ?: parsed.optJSONObject("args") ?: JSONObject())
                         else if (parsed?.optString("tool") == SUGGEST_TOOL) {
                             val (stepId, added) = suggestConnector(parsed.optJSONObject("arguments") ?: JSONObject())
@@ -929,6 +934,21 @@ class ChatController(
                 exitCode = if (outcome.isError) 1 else 0, output = outcome.text.take(60_000), added = added, removed = removed
             )
         }
+    }
+
+    /** Owly reads one of the user's skills: its instructions come back as the step's result. */
+    private suspend fun useSkill(arguments: JSONObject, linux: LinuxEnv.Env?) {
+        val wanted = arguments.optString("name").trim()
+        val id = System.nanoTime()
+        messages += ChatMessage(id, fromUser = false, tool = true, streaming = true, text = "", mcpTool = com.owlex.ai.skills.Skills.TOOL, command = wanted)
+        val skill = com.owlex.ai.skills.Skills.find(wanted)
+        val text = if (skill == null) {
+            "There is no skill named \"$wanted\" that is on. Skills you have: " +
+                com.owlex.ai.skills.Skills.enabled().joinToString { it.name }.ifEmpty { "none" } + "."
+        } else withContext(Dispatchers.IO) { com.owlex.ai.skills.Skills.instructionsFor(skill, linux) }
+        if (skill != null) doneNow++
+        AppLog.log(if (skill == null) "W" else "I", "Chat", "${this.name} · skill ${skill?.name ?: "\"$wanted\" not found"}")
+        update(id) { it.copy(text = text, streaming = false, exitCode = if (skill == null) 1 else 0, output = text, command = skill?.name ?: wanted) }
     }
 
     /** Puts a file Owly changed back as it was before that change. */
