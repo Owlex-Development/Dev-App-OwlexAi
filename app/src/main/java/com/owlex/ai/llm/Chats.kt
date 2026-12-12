@@ -59,7 +59,13 @@ data class ChatMessage(
     /** For Owly's suggestion to add a connector: the catalog id (the step asks the user). */
     val install: String? = null,
     /** A note that the answer stopped on a problem: "Try again" goes on from there. */
-    val failed: Boolean = false
+    val failed: Boolean = false,
+    /** For Owly's file tools: the file (in the Linux), and for a change the lines added and removed. */
+    val file: String? = null,
+    val added: Int = 0,
+    val removed: Int = 0,
+    /** The change was put back by the user. */
+    val undone: Boolean = false
 )
 
 /** One turn of the history sent to the model: system, user or assistant. */
@@ -236,6 +242,7 @@ class ChatController(
                 it.tool && it.questions != null -> Turn("user", "The user's answers to your questions:\n" + it.text)
                 // What Owly called is said with its result: its own call is not shown back to it (it would
                 // copy it as text), and without it the model forgot it had already done the step and did it again.
+                it.tool && it.mcpTool == "undo" -> Turn("user", it.text)
                 it.tool && it.mcpTool != null -> Turn("user", "You called the tool ${it.mcpTool}" +
                     (it.command?.let { c -> " with " + shortArgs(c) } ?: "") + ". Its result (already done, do not repeat it):\n" + it.text)
                 it.tool -> Turn("user", "You ran this command" + (it.command?.let { c -> ":\n" + c.take(300) + (if (c.length > 300) "…" else "") } ?: "") +
@@ -379,8 +386,8 @@ class ChatController(
                     // Owly does a step: some models only send the list again and again.
                     val listAllowed = listOnly < 2
                     val canAdd = suggestable()
-                    val functions = if (native) declarations(tools, withTasks = listAllowed).apply { if (canAdd.isNotEmpty()) put(suggestDeclaration(canAdd)) } else null
-                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + if (listAllowed) "" else
+                    val functions = if (native) declarations(tools, withTasks = listAllowed, withFiles = linux != null).apply { if (canAdd.isNotEmpty()) put(suggestDeclaration(canAdd)) } else null
+                    val prompt = toolsPrompt + questionsPrompt(native) + suggestPrompt(canAdd, native) + (if (linux != null) FileTools.prompt(native) else "") + if (listAllowed) "" else
                         "\n\nThe task list is already shown and cannot be sent now. Do the task in progress itself: run a command or call a tool for it."
                     // A task-list update does not end the reply: it comes with the step's own call, in one request.
                     val stopWhen = { text: String ->
@@ -488,6 +495,7 @@ class ChatController(
                     if (block != null && block === useTool) {
                         val parsed = runCatching { JSONObject(useTool.groupValues[1].trim()) }.getOrNull()
                         if (parsed?.optString("tool") == ASK_TOOL) askUser(parsed.optJSONObject("arguments") ?: JSONObject())
+                        else if (linux != null && parsed != null && fileToolOf(parsed) != null) useFileTool(linux, fileToolOf(parsed)!!, parsed.optJSONObject("arguments") ?: parsed.optJSONObject("args") ?: JSONObject())
                         else if (parsed?.optString("tool") == SUGGEST_TOOL) {
                             val (stepId, added) = suggestConnector(parsed.optJSONObject("arguments") ?: JSONObject())
                             if (added != null) {
@@ -736,8 +744,9 @@ class ChatController(
     private var declared: Map<String, Mcp.Offered> = emptyMap()
 
     /** The connectors' tools and ask_user, as Gemini's function declarations. */
-    private fun declarations(tools: List<Mcp.Offered>, withTasks: Boolean = true): JSONArray {
+    private fun declarations(tools: List<Mcp.Offered>, withTasks: Boolean = true, withFiles: Boolean = false): JSONArray {
         val out = JSONArray().put(ASK_DECLARATION).apply { if (withTasks) put(TASKS_DECLARATION) }
+        if (withFiles) FileTools.declarations.forEach { out.put(it) }
         val names = mutableMapOf<String, Mcp.Offered>()
         tools.forEach { o ->
             var n = o.fullName.replace(Regex("[^a-zA-Z0-9_.:-]"), "_").let { if (it.first().isLetter() || it.first() == '_') it else "_$it" }.take(64)
@@ -851,6 +860,65 @@ class ChatController(
     }
 
     /** Runs the connector tool Owly asked for in [json], as a step of its own; its result goes back to Owly. */
+    /** The file tool a call names ("write_file", also "files.write_file"), if it is one. */
+    private fun fileToolOf(call: JSONObject): String? =
+        call.optString("tool").ifEmpty { call.optString("name") }.substringAfterLast('.').substringAfterLast(':').takeIf { it in FileTools.NAMES }
+
+    /** One of Owly's file tools: done by the app on the Linux's files, the change kept to show and undo. */
+    private suspend fun useFileTool(linux: LinuxEnv.Env, tool: String, arguments: JSONObject) {
+        val id = System.nanoTime()
+        val path = arguments.optString("path").ifEmpty { arguments.optString("file_path") }.ifEmpty { null }
+        messages += ChatMessage(
+            id, fromUser = false, tool = true, streaming = true, text = "",
+            mcpTool = tool, command = shortArgs(arguments.toString()), file = path
+        )
+        if (tool in FileTools.CHANGES && !permitted(id, Permissions.Kind.Edits)) {
+            update(id) {
+                it.copy(
+                    text = "The user did not allow you to change this file: it did NOT change and nothing was done. Do not try it another way, " +
+                        "and do not say it was done: tell the user plainly what you could not do, or go on without it.",
+                    streaming = false, exitCode = -2, output = "Not allowed"
+                )
+            }
+            refusedNow++
+            return
+        }
+        val outcome = withContext(Dispatchers.IO) { FileTools.run(linux, LinuxEnv.modelCwd(linux.key), tool, arguments) }
+        var added = 0; var removed = 0
+        if (!outcome.isError && outcome.after != null) {
+            withContext(Dispatchers.IO) { FileTools.save(id, outcome) }
+            val lines = Diff.lines(outcome.before.orEmpty(), outcome.after)
+            added = lines.count { it.kind == Diff.Kind.Added }; removed = lines.count { it.kind == Diff.Kind.Removed }
+            FileActivity.changed(linux.key, outcome.path!!, lines.mapNotNull { l -> l.newNo?.takeIf { l.kind == Diff.Kind.Added }?.minus(1) }.toSet())
+        }
+        if (!outcome.isError) doneNow++
+        AppLog.log(if (outcome.isError) "W" else "I", "Chat", "${this.name} · $tool${if (outcome.isError) " failed" else ""}: ${outcome.text.lineSequence().first().take(300)}")
+        update(id) {
+            it.copy(
+                text = forModel(outcome.text, 20_000), streaming = false, file = outcome.path ?: it.file,
+                exitCode = if (outcome.isError) 1 else 0, output = outcome.text.take(60_000), added = added, removed = removed
+            )
+        }
+    }
+
+    /** Puts a file Owly changed back as it was before that change. */
+    fun undoFileChange(id: Long) {
+        val m = messages.firstOrNull { it.id == id } ?: return
+        val env = linux() ?: connectorsLinux() ?: return
+        val path = m.file ?: return
+        scope.launch {
+            val error = withContext(Dispatchers.IO) { FileTools.undo(env, id, path) }
+            if (error == null) {
+                AppLog.i(TAG, "$name: undid the change to $path")
+                update(id) { it.copy(undone = true) }
+                FileActivity.changed(env.key, path, emptySet())
+                // Owly is told the next time it is asked.
+                messages += ChatMessage(System.nanoTime(), fromUser = false, tool = true, text = "The user undid your change to $path: it is back as it was before.", mcpTool = "undo", file = path)
+                save()
+            } else AppLog.w(TAG, "$name: could not undo the change to $path: $error")
+        }
+    }
+
     private suspend fun useConnector(json: String, tools: List<Mcp.Offered>) {
         val id = System.nanoTime()
         val parsed = runCatching { JSONObject(json.trim()) }.getOrNull()
@@ -1070,8 +1138,7 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
         "Keep going until the task is really done and checked; do not stop halfway or ask the user to run commands you can run. " +
         "When you finish, tell the user in a few lines what you did, where the files are and how to use it. " +
         "Each command costs one request of a small daily free allowance, so combine steps into one command where you can. " +
-        "Write files with cat and a heredoc:\n" +
-        "```run\ncat > hello.py <<'EOF'\nprint('hi')\nEOF\n```" +
+        "Read, write and change files with your file tools (see FILES), not with the shell." +
         (if (Gemini.key() != null) "\nGEMINI_API_KEY is set in this Linux: programs you write can call Google's Gemini API " +
             "(https://generativelanguage.googleapis.com, header x-goog-api-key, or the google-genai Python package). " +
             "Never print the key or write it into files." else "")

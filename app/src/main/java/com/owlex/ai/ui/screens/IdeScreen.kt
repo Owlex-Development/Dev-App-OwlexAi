@@ -379,6 +379,35 @@ fun IdeScreen(envKey: String?, onBack: () -> Unit, onOpenTerminal: (LinuxEnv.Env
             }
         }
     }
+    // A file Owly changed with its file tools: it opens here (or reloads) with the new lines marked.
+    val fileChange by com.owlex.ai.llm.FileActivity.last.collectAsState()
+    LaunchedEffect(fileChange) {
+        val c = fileChange ?: return@LaunchedEffect
+        if (System.currentTimeMillis() - c.at > 60_000) return@LaunchedEffect
+        val watchedHere = env?.key == c.envKey || watched.any { it.first.key == c.envKey }
+        if (env?.key != c.envKey || !watchedHere) return@LaunchedEffect
+        treeTick++
+        val i = docs.indexOfFirst { it.path == c.path }
+        if (i >= 0) {
+            val d = docs[i]
+            if (!d.dirty) {
+                val text = withContext(Dispatchers.IO) { runCatching { d.file.readText().replace("\r\n", "\n") }.getOrNull() }
+                if (text != null) { d.value = TextFieldValue(text); d.saved = text; d.loadedAt = d.file.lastModified() }
+            }
+            active = i
+        } else {
+            if (withContext(Dispatchers.IO) { LinuxEnv.hostFile(env!!, c.path).isFile }) open(c.path)
+            var tries = 0
+            while (docs.none { it.path == c.path } && tries++ < 20) delay(100)
+        }
+        docs.firstOrNull { it.path == c.path }?.let { d ->
+            explorer = false
+            d.changed = c.addedLines
+            AppLog.i(TAG, "Owly changed ${c.path}: ${c.addedLines.size} new lines marked")
+            delay(10_000)
+            d.changed = emptySet()
+        }
+    }
     var liveEnvKey by remember { mutableStateOf<String?>(null) }
     LaunchedEffect(writing) {
         val pair = writing

@@ -145,6 +145,8 @@ class Doc(val path: String, val file: File, text: String, val kind: com.owlex.ai
     var saved by mutableStateOf(text)
     var loadedAt = file.lastModified()
     val dirty: Boolean get() = value.text != saved
+    /** Lines (from 0) Owly just added: marked green for a while. */
+    var changed by mutableStateOf<Set<Int>>(emptySet())
 
     /** Suggestions for the word being typed, and the word. */
     var suggestions by mutableStateOf<List<Suggestion>>(emptyList())
@@ -618,10 +620,18 @@ fun CodeEditor(doc: Doc, fontSize: Float, wrap: Boolean, find: FindState, focus:
     val colored = remember(text, doc.language) { highlight(text, doc.language) }
     val matches = remember(text, find.open, find.query, find.matchCase, find.regex) { if (find.open) find.matches(text) else emptyList() }
     val bracket = remember(text, doc.value.selection) { if (doc.value.selection.collapsed) bracketPair(text, doc.value.selection.start) else null }
-    val transformation = remember(colored, matches, bracket, find.index) {
+    val marked = doc.changed
+    val transformation = remember(colored, matches, bracket, find.index, marked) {
         VisualTransformation { shown ->
             if (shown.text != colored.text) return@VisualTransformation TransformedText(shown, OffsetMapping.Identity)
             val b = AnnotatedString.Builder(colored)
+            marked.forEach { line ->
+                if (line < starts.size) {
+                    val from = starts[line]
+                    val to = if (line + 1 < starts.size) starts[line + 1] else shown.text.length
+                    if (to > from) b.addStyle(SpanStyle(background = Color(0x332EA043)), from, to)
+                }
+            }
             matches.forEachIndexed { i, r ->
                 b.addStyle(SpanStyle(background = if (i == find.index) Ide.FindMatch else Ide.FindOther), r.first, r.last + 1)
             }

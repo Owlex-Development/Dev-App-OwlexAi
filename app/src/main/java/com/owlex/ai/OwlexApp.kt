@@ -18,5 +18,6 @@ class OwlexApp : Application() {
         com.owlex.ai.llm.Attachments.init(this)
         com.owlex.ai.mcp.Mcp.init(this)
         com.owlex.ai.llm.Permissions.init(this)
+        com.owlex.ai.llm.FileTools.init(this)
     }
 }

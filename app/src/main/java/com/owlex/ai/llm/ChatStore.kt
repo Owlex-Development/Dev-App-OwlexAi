@@ -17,6 +17,10 @@ internal object ChatStore {
                 text = o.optString("text"),
                 note = o.optBoolean("note"),
                 failed = o.optBoolean("failed"),
+                file = o.optString("file").ifEmpty { null },
+                added = o.optInt("added"),
+                removed = o.optInt("removed"),
+                undone = o.optBoolean("undone"),
                 stats = o.optString("stats").ifEmpty { null },
                 tool = o.optBoolean("tool"),
                 command = o.optString("command").ifEmpty { null },
@@ -46,6 +50,10 @@ internal object ChatStore {
                 put("text", m.text)
                 if (m.note) put("note", true)
                 if (m.failed) put("failed", true)
+                m.file?.let { put("file", it) }
+                if (m.added > 0) put("added", m.added)
+                if (m.removed > 0) put("removed", m.removed)
+                if (m.undone) put("undone", true)
                 m.stats?.let { put("stats", it) }
                 if (m.tool) put("tool", true)
                 m.command?.let { put("command", it) }

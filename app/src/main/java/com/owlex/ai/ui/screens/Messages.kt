@@ -143,6 +143,7 @@ private fun rowsOf(messages: List<ChatMessage>, busy: Boolean): List<Item> {
 internal fun Conversation(
     messages: List<ChatMessage>, busy: Boolean, onRegenerate: (fromId: Long) -> Unit, onOpenCode: (() -> Unit)? = null,
     onRetry: () -> Unit = {},
+    onUndo: (Long) -> Unit = {},
     onAnswer: (id: Long, answer: com.owlex.ai.llm.ChatController.Answer) -> Unit = { _, _ -> },
     onAnswerQuestions: (id: Long, answers: String?) -> Unit = { _, _ -> }
 ) {
@@ -177,6 +178,7 @@ internal fun Conversation(
     val scope = rememberCoroutineScope()
     val asking = messages.lastOrNull { it.permission == "ask" }
     val questioning = messages.lastOrNull { it.questions != null && it.streaming }
+    CompositionLocalProvider(LocalFileActions provides remember(onUndo, onOpenCode) { FileActions(onUndo, onOpenCode) }) {
     Column(Modifier.fillMaxSize()) {
     Box(Modifier.weight(1f).fillMaxWidth()) {
     LazyColumn(
@@ -232,6 +234,7 @@ internal fun Conversation(
                 questioning != null -> androidx.compose.runtime.key(questioning.id) { QuestionsCard(questioning, onAnswerQuestions) }
             }
         }
+    }
     }
     }
 }
@@ -417,6 +420,18 @@ private fun AnswerView(
         // Waiting for Google, or between steps: one line that says what is going on.
         // (While words are on their way, the words' own place shows it.)
         if (item.running && (current == null || !current.streaming || current.note)) Working()
+        // What this answer changed in files, in one line.
+        val changes = item.messages.filter { it.mcpTool in com.owlex.ai.llm.FileTools.CHANGES && it.exitCode == 0 && !it.undone }
+        if (!item.running && changes.isNotEmpty()) {
+            val files = changes.mapNotNull { it.file }.distinct().size
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(Iconsax.Document, null, Modifier.size(14.dp), tint = OwlexColors.TextTertiary)
+                Spacer(Modifier.width(6.dp))
+                Text(if (files == 1) "Changed 1 file" else "Changed $files files", style = OwlexType.Hint, color = OwlexColors.TextSecondary)
+                Spacer(Modifier.width(6.dp))
+                Counts(changes.sumOf { it.added }, changes.sumOf { it.removed })
+            }
+        }
         if (!item.running && item.messages.isNotEmpty()) {
             val failed = item.isLast && item.messages.last().failed
             val words = item.messages.filter { !it.tool && !it.note }.joinToString("\n\n") { shownText(it.text) }.trim()
@@ -479,8 +494,11 @@ private fun actionOf(command: String): Action {
 /** "Ran 3 commands, wrote 2 files, created a folder". */
 private fun summary(tools: List<ChatMessage>): String {
     var commands = 0; var files = 0; var folders = 0
-    val used = tools.mapNotNull { it.mcpTool }.map(::connectorName).distinct()
+    val used = tools.mapNotNull { it.mcpTool }.filter { it !in com.owlex.ai.llm.FileTools.NAMES && it != "undo" }.map(::connectorName).distinct()
     val asked = tools.filter { it.questions != null }.sumOf { q -> runCatching { org.json.JSONArray(q.questions).length() }.getOrDefault(1) }
+    var changed = 0; var read = 0
+    tools.filter { it.mcpTool in com.owlex.ai.llm.FileTools.NAMES }.forEach { if (it.mcpTool in com.owlex.ai.llm.FileTools.CHANGES) changed++ else read++ }
+    files += changed
     tools.filter { it.mcpTool == null && it.questions == null }.forEach {
         when (actionOf(it.command.orEmpty())) {
             is Action.WriteFile -> files++
@@ -493,6 +511,7 @@ private fun summary(tools: List<ChatMessage>): String {
         if (commands > 0) add("ran " + count(commands, "a command", "commands"))
         if (files > 0) add("wrote " + count(files, "a file", "files"))
         if (folders > 0) add("created " + count(folders, "a folder", "folders"))
+        if (read > 0) add("looked at " + count(read, "a file", "files"))
         if (used.isNotEmpty()) add("used " + used.joinToString(", "))
         if (asked > 0) add("asked " + count(asked, "a question", "questions"))
     }
@@ -504,6 +523,7 @@ private fun liveLabel(step: ChatMessage): String = when {
     step.permission == "ask" -> "Waiting for your permission"
     step.questions != null -> "Waiting for your answers"
     step.tool && step.mcpTool?.endsWith(".add_connector") == true -> step.status ?: "Adding ${connectorName(step.mcpTool)}"
+    step.tool && step.mcpTool in com.owlex.ai.llm.FileTools.NAMES -> "Working on ${step.file?.substringAfterLast('/') ?: "files"}"
     step.tool && step.mcpTool != null -> "Using ${connectorName(step.mcpTool)}"
     step.tool -> when (val a = actionOf(step.command.orEmpty())) {
         is Action.WriteFile -> "Writing ${a.path.substringAfterLast('/')}"
@@ -570,9 +590,12 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
     val said = if (step.tool) "" else smoothText(step.id, shownText(step.text), step.streaming)
     val live = if (!step.tool && step.streaming) remember(step.text) { liveWriteOf(step.text) } else null
     if (!step.tool && said.isBlank() && live == null) return
-    val brand = step.mcpTool?.let(::brandOf)
+    if (step.mcpTool == "undo") return
+    val isFile = step.mcpTool in com.owlex.ai.llm.FileTools.NAMES
+    val brand = step.mcpTool?.takeIf { !isFile }?.let(::brandOf)
     val icon = when {
         brand != null -> brand.icon
+        isFile -> if (step.mcpTool == com.owlex.ai.llm.FileTools.LIST || step.mcpTool == com.owlex.ai.llm.FileTools.SEARCH) Iconsax.Folder else Iconsax.Document
         step.questions != null -> Iconsax.Question
         !step.tool -> Iconsax.MessageText
         else -> when (actionOf(step.command.orEmpty())) {
@@ -606,6 +629,7 @@ private fun Step(step: ChatMessage, isLast: Boolean, onOpenCode: (() -> Unit)?) 
 /** A command in the timeline: its line, and a tap shows the file it wrote or the terminal. */
 @Composable
 private fun ToolStep(step: ChatMessage) {
+    if (step.mcpTool in com.owlex.ai.llm.FileTools.NAMES) { FileToolStep(step); return }
     if (step.mcpTool != null) { ConnectorStep(step); return }
     if (step.questions != null) { QuestionsStep(step); return }
     val command = step.command ?: return
@@ -971,6 +995,141 @@ private fun brandOf(fullName: String): com.owlex.ai.ui.theme.Brands.Brand {
     val id = fullName.substringBefore('.')
     val name = com.owlex.ai.mcp.Mcp.byId(id)?.brand ?: com.owlex.ai.mcp.McpCatalog.byId(id)?.brand
     return com.owlex.ai.ui.theme.Brands.byName(name) ?: com.owlex.ai.ui.theme.Brands.Mcp
+}
+
+/** What a chat lets its file steps do: put a change back, open the Code editor. */
+internal class FileActions(val undo: (Long) -> Unit = {}, val openCode: (() -> Unit)? = null)
+internal val LocalFileActions = androidx.compose.runtime.staticCompositionLocalOf { FileActions() }
+
+private val AddedColor = androidx.compose.ui.graphics.Color(0xFF2EA043)
+private val RemovedColor = androidx.compose.ui.graphics.Color(0xFFE5534B)
+
+/** "+12 −3" in green and red. */
+@Composable
+private fun Counts(added: Int, removed: Int) {
+    Text("+$added", style = MonoStyle.copy(fontSize = 12.sp), color = AddedColor)
+    Spacer(Modifier.width(4.dp))
+    Text("−$removed", style = MonoStyle.copy(fontSize = 12.sp), color = RemovedColor)
+}
+
+/**
+ * One of Owly's file tools in the timeline: "Edited app.py +12 −3". A tap opens what changed,
+ * line by line in red and green with the line numbers, and a change can be undone.
+ */
+@Composable
+private fun FileToolStep(step: ChatMessage) {
+    val tool = step.mcpTool.orEmpty()
+    val running = step.streaming
+    val failed = !running && step.exitCode != null && step.exitCode != 0
+    val change = tool in com.owlex.ai.llm.FileTools.CHANGES
+    val actions = LocalFileActions.current
+    var open by rememberSaveable(step.id) { mutableStateOf(false) }
+    val path = step.file.orEmpty()
+    val verb = when (tool) {
+        com.owlex.ai.llm.FileTools.READ -> if (running) "Reading" else "Read"
+        com.owlex.ai.llm.FileTools.WRITE -> if (running) "Writing" else if (!failed && step.removed == 0 && step.output?.startsWith("Created") == true) "Created" else "Wrote"
+        com.owlex.ai.llm.FileTools.EDIT -> if (running) "Editing" else "Edited"
+        com.owlex.ai.llm.FileTools.LIST -> if (running) "Listing" else "Listed"
+        else -> if (running) "Searching" else "Searched"
+    }
+    val target = when (tool) {
+        com.owlex.ai.llm.FileTools.SEARCH -> runCatching { org.json.JSONObject(step.command.orEmpty()).optString("pattern") }.getOrNull()?.ifEmpty { null } ?: "files"
+        else -> path.substringAfterLast('/').ifEmpty { path.ifEmpty { "." } }
+    }
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(
+                Modifier.clip(RoundedCornerShape(6.dp)).clickable(enabled = !running) { open = !open }.padding(vertical = 2.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Text(verb, style = OwlexType.Body, color = OwlexColors.TextSecondary)
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    target,
+                    Modifier.weight(1f, fill = false).clip(RoundedCornerShape(6.dp)).background(OwlexColors.Fill).padding(horizontal = 6.dp, vertical = 1.dp),
+                    style = MonoStyle.copy(fontSize = 13.sp),
+                    color = if (failed) OwlexColors.Error else OwlexColors.TextPrimary,
+                    maxLines = 1, overflow = TextOverflow.Ellipsis
+                )
+                if (change && !running && !failed) {
+                    Spacer(Modifier.width(6.dp))
+                    Counts(step.added, step.removed)
+                }
+                if (step.undone) {
+                    Spacer(Modifier.width(6.dp))
+                    Text("undone", style = OwlexType.Hint, color = OwlexColors.TextTertiary)
+                }
+                Spacer(Modifier.width(4.dp))
+                Icon(Iconsax.ChevronDown, null, Modifier.size(14.dp).rotate(if (open) 0f else -90f), tint = OwlexColors.TextTertiary)
+            }
+            AnimatedVisibility(open) {
+                Column(Modifier.fillMaxWidth().padding(top = OwlexSpace.xs)) {
+                    val versions = remember(step.id, open) { if (change && !failed) com.owlex.ai.llm.FileTools.versions(step.id) else null }
+                    if (versions != null) {
+                        DiffView(path, versions.first.orEmpty(), versions.second)
+                        Row(Modifier.padding(top = OwlexSpace.xs), horizontalArrangement = Arrangement.spacedBy(OwlexSpace.xs)) {
+                            if (!step.undone) SmallPill(Iconsax.Refresh, "Undo") { actions.undo(step.id) }
+                            actions.openCode?.let { SmallPill(Iconsax.Code, "Open in Code", it) }
+                        }
+                    } else {
+                        Text(
+                            step.output.orEmpty().take(6000),
+                            Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(OwlexColors.Fill).padding(OwlexSpace.sm),
+                            style = MonoStyle, color = if (failed) OwlexColors.Error else OwlexColors.TextSecondary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun SmallPill(icon: ImageVector, label: String, onClick: () -> Unit) {
+    Row(
+        Modifier.clip(RoundedCornerShape(50)).background(OwlexColors.Fill).clickable(onClick = onClick).padding(horizontal = 10.dp, vertical = 5.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, null, Modifier.size(14.dp), tint = OwlexColors.TextPrimary)
+        Spacer(Modifier.width(4.dp))
+        Text(label, style = OwlexType.Hint, color = OwlexColors.TextPrimary)
+    }
+}
+
+/** A change, line by line: removed lines in red, added in green, with their numbers; long unchanged parts fold. */
+@Composable
+private fun DiffView(path: String, before: String, after: String) {
+    val lines = remember(before, after) { com.owlex.ai.llm.Diff.lines(before, after) }
+    // Only the changed lines and three around each.
+    val keep = remember(lines) {
+        val near = BooleanArray(lines.size)
+        lines.forEachIndexed { i, l -> if (l.kind != com.owlex.ai.llm.Diff.Kind.Same) for (k in maxOf(0, i - 3)..minOf(lines.lastIndex, i + 3)) near[k] = true }
+        near
+    }
+    Column(Modifier.fillMaxWidth().clip(RoundedCornerShape(8.dp)).background(OwlexColors.Fill)) {
+        Text(path, Modifier.padding(horizontal = OwlexSpace.sm, vertical = 6.dp), style = MonoStyle.copy(fontSize = 12.sp), color = OwlexColors.TextTertiary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Column(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState())) {
+            var shown = 0
+            var gap = false
+            for (i in lines.indices) {
+                if (!keep[i]) { gap = true; continue }
+                if (shown >= 400) { Text("  …", style = MonoStyle, color = OwlexColors.TextTertiary); break }
+                if (gap) { Text("  ⋯", style = MonoStyle, color = OwlexColors.TextTertiary); gap = false }
+                val l = lines[i]
+                val (sign, bg, fg) = when (l.kind) {
+                    com.owlex.ai.llm.Diff.Kind.Added -> Triple("+", AddedColor.copy(alpha = 0.16f), OwlexColors.TextPrimary)
+                    com.owlex.ai.llm.Diff.Kind.Removed -> Triple("−", RemovedColor.copy(alpha = 0.16f), OwlexColors.TextPrimary)
+                    com.owlex.ai.llm.Diff.Kind.Same -> Triple(" ", androidx.compose.ui.graphics.Color.Transparent, OwlexColors.TextSecondary)
+                }
+                Row(Modifier.background(bg).padding(end = OwlexSpace.sm)) {
+                    Text(((l.newNo ?: l.oldNo)?.toString() ?: "").padStart(4), style = MonoStyle, color = OwlexColors.TextTertiary)
+                    Text(" $sign ", style = MonoStyle, color = if (sign == "+") AddedColor else if (sign == "−") RemovedColor else OwlexColors.TextTertiary)
+                    Text(l.text.ifEmpty { " " }, style = MonoStyle, color = fg, softWrap = false)
+                }
+                shown++
+            }
+        }
+    }
 }
 
 /** A connector's tool in the timeline: "Used GitHub · search_repositories"; a tap shows what went in and came back. */
