@@ -96,8 +96,6 @@ object McpCatalog {
             fields = listOf(bearer("API key", "PMAK-…", "https://go.postman.co/settings/me/api-keys"))),
         remote("svelte", "Svelte", "Svelte", Category.Development, "Svelte and SvelteKit docs and a code checker",
             "https://mcp.svelte.dev/mcp", pop = 25, new = true),
-        remote("socket", "Socket", "Socket", Category.Development, "Security and quality scores of npm, PyPI and other packages",
-            "https://mcp.socket.dev/", pop = 20),
 
         // Docs and knowledge.
         remote("context7", "Context7", "", Category.Docs, "Up-to-date docs and code examples of any library",
