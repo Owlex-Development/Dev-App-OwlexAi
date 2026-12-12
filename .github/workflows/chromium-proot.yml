@@ -19,7 +19,7 @@ jobs:
           # Termux's proot, as in the app (Ubuntu's has no link2symlink nor kill-on-exit).
           sudo apt-get update -q && sudo apt-get install -y -q libtalloc-dev
           git clone -q --depth 1 https://github.com/termux/proot "$RUNNER_TEMP/proot-src"
-          make -s -C "$RUNNER_TEMP/proot-src/src" >/dev/null
+          make -s -C "$RUNNER_TEMP/proot-src/src" HAS_LOADER_32BIT= proot >/dev/null
           sudo cp "$RUNNER_TEMP/proot-src/src/proot" /usr/local/bin/proot
           B=https://cdimage.ubuntu.com/ubuntu-base/releases/24.04/release
           F=$(curl -fsSL $B/ | grep -o 'ubuntu-base-24.04[.0-9]*-base-arm64.tar.gz' | sort -uV | tail -1)
