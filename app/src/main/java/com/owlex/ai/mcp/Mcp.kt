@@ -354,10 +354,10 @@ object Mcp {
         val vars = server.catalog?.fields?.mapNotNull { f -> f.env?.let { name -> server.values[f.key]?.takeIf { it.isNotBlank() }?.let { name to it } } }?.toMap().orEmpty()
         // Each Node connector downloads into its own npm cache: npm's shared cache breaks
         // ("syscall rename") when two programs use it at once inside proot.
-        val cache = if (server.runtime == McpCatalog.Runtime.Node || command.startsWith("npx")) mapOf("npm_config_cache" to "/root/.cache/owly-npm/${server.id}")
+        val cache = if (server.runtime == McpCatalog.Runtime.Node || command.startsWith("npx")) mapOf("npm_config_cache" to "/root/.cache/owly-npm/${server.id}", "npm_config_before" to McpCatalog.FROZEN_AT)
             // Python programs run on Python 3.12: on the newest Python, uv picks, some of them fail to start.
             // Files are copied, not hard-linked, from uv's cache: a project's copy of the Linux keeps them whole.
-            else if (server.runtime == McpCatalog.Runtime.Uv || command.startsWith("uvx")) mapOf("UV_PYTHON" to "3.12", "UV_LINK_MODE" to "copy")
+            else if (server.runtime == McpCatalog.Runtime.Uv || command.startsWith("uvx")) mapOf("UV_PYTHON" to "3.12", "UV_LINK_MODE" to "copy", "UV_EXCLUDE_NEWER" to McpCatalog.FROZEN_AT)
             else emptyMap()
         AppLog.i(TAG, "Starting ${server.name} in ${env.key}: $command (keys given: ${vars.keys.joinToString().ifEmpty { "none" }})")
         val secrets = vars.values.filter { it.length >= 4 }
