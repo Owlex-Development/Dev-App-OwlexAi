@@ -82,4 +82,25 @@ object Settings {
     fun setLinuxForModel(context: Context, on: Boolean) {
         prefs(context).edit().putBoolean(KEY_LINUX_FOR_MODEL, on).apply()
     }
+
+    /** The port of the main Linux's servers (PORT); null: its own automatic one. Projects keep theirs. */
+    fun linuxPort(context: Context): Int? = prefs(context).getInt("linux_port", 0).takeIf { it in 1024..65535 }
+
+    fun setLinuxPort(context: Context, port: Int?) {
+        prefs(context).edit().putInt("linux_port", port ?: 0).apply()
+    }
+
+    /** The Terminal's text size, in sp. */
+    fun terminalFontSp(context: Context): Int = prefs(context).getInt("terminal_font_sp", 11)
+
+    fun setTerminalFontSp(context: Context, sp: Int) {
+        prefs(context).edit().putInt("terminal_font_sp", sp.coerceIn(7, 30)).apply()
+    }
+
+    /** The folder the Terminal starts in. */
+    fun terminalFolder(context: Context): String = prefs(context).getString("terminal_folder", null) ?: "/root"
+
+    fun setTerminalFolder(context: Context, path: String) {
+        prefs(context).edit().putString("terminal_folder", path.trim().ifEmpty { "/root" }).apply()
+    }
 }

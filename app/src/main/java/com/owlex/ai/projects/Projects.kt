@@ -56,6 +56,24 @@ object Projects {
     private val base get() = File(app.filesDir, "projects")
     private fun dirOf(id: String) = File(base, id)
     private fun rootfsOf(id: String) = File(dirOf(id), "rootfs")
+
+    /** The project's own Linux files, for the Linux settings (sizes, caches). */
+    fun linuxRootOf(id: String): File = rootfsOf(id)
+
+    private val _sizes = MutableStateFlow<Map<String, Long>>(emptyMap())
+    /** How much each project takes on the phone (its Linux and its files), in bytes. */
+    val sizes: StateFlow<Map<String, Long>> = _sizes.asStateFlow()
+    @Volatile private var measuredAt = 0L
+
+    /** Measures the projects again, at most every half minute unless [now]. */
+    fun refreshSizes(now: Boolean = false) {
+        if (!now && System.currentTimeMillis() - measuredAt < 30_000) return
+        measuredAt = System.currentTimeMillis()
+        scope.launch {
+            val ids = _list.value.map { it.id }
+            _sizes.value = ids.associateWith { runCatching { LinuxEnv.sizeOf(dirOf(it)) }.getOrDefault(0L) }
+        }
+    }
     private fun readyMarker(id: String) = File(dirOf(id), "ready")
 
     fun init(context: Context) {

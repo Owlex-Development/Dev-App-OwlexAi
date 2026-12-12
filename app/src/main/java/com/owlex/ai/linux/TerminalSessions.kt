@@ -34,7 +34,7 @@ object TerminalSessions {
 
     /** Starts a new session in [env] and makes it current. */
     fun create(env: LinuxEnv.Env): Entry {
-        val args = LinuxEnv.prootArgs(env, LinuxEnv.terminalShell(env))
+        val args = LinuxEnv.prootArgs(env, LinuxEnv.terminalShell(env), cwd = LinuxEnv.terminalFolder())
         val vars = LinuxEnv.hostEnv().map { (k, v) -> "$k=$v" } + "TERM=xterm-256color"
         // argv[0] is the program's name; the program itself is args[0].
         val session = TerminalSession(

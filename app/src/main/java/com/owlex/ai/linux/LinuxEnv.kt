@@ -62,7 +62,6 @@ object LinuxEnv {
 
     fun init(context: Context) {
         app = context.applicationContext
-        migrateOldAlpine()
         _states.value = Distros.all.associate { it.id to if (markerOf(it).exists()) State.Installed else State.NotInstalled }
         val saved = Settings.linuxDistro(app)
         _selected.value = saved?.takeIf { isInstalled(it) } ?: installed().firstOrNull()?.id
@@ -84,7 +83,8 @@ object LinuxEnv {
     fun registryOf(env: Env): File = File(isolationDir, env.key.replace(Regex("[^A-Za-z0-9_-]"), "_") + ".ports")
 
     /** The port [env]'s servers should use: its own, so two Linuxes do not ask for the same one. */
-    fun portOf(env: Env): Int = 8100 + Math.floorMod(env.key.hashCode(), 800)
+    fun portOf(env: Env): Int =
+        Settings.linuxPort(app)?.takeIf { !env.key.startsWith("project-") } ?: (8100 + Math.floorMod(env.key.hashCode(), 800))
 
     /** The TCP ports [env] has listened on since the app started, newest last. */
     fun portsOf(env: Env): List<Int> =
@@ -109,18 +109,42 @@ object LinuxEnv {
             true
         }.getOrDefault(false)
 
-    /** Version 1.0.16 kept one Alpine in linux/alpine with linux/installed. */
-    private fun migrateOldAlpine() {
-        val oldMarker = File(base, "installed")
-        if (!oldMarker.exists()) return
-        val old = File(base, "alpine")
-        val moved = File(base, "alpine-old")
-        if (old.renameTo(moved) && File(base, "alpine").mkdirs() && moved.renameTo(File(base, "alpine/rootfs"))) {
-            File(base, "alpine/installed").writeText("alpine")
-            AppLog.i(TAG, "Moved the existing Alpine to the new layout")
+    /** Bytes under [dir], links counted as links (not what they point to). */
+    fun sizeOf(dir: File): Long {
+        var total = 0L
+        val stack = ArrayDeque<File>().apply { add(dir) }
+        while (stack.isNotEmpty()) {
+            val f = stack.removeLast()
+            if (readLink(f) != null) continue
+            if (f.isDirectory) f.listFiles()?.forEach { stack.add(it) } else total += f.length()
         }
-        oldMarker.delete()
+        return total
     }
+
+    /** What downloads leave in a Linux, safe to delete: they come again when needed. */
+    private val CACHES = listOf("root/.cache/owly-npm", "root/.npm/_cacache", "root/.cache/uv", "root/.cache/pip", "var/cache/apt/archives")
+
+    fun cacheSizeOf(root: File): Long = CACHES.sumOf { File(root, it).takeIf(File::exists)?.let(::sizeOf) ?: 0L }
+
+    /** Deletes [root]'s download caches; apt's folder stays, only its packages go. Returns bytes freed. */
+    fun cleanCaches(root: File): Long {
+        val before = cacheSizeOf(root)
+        CACHES.forEach { path ->
+            val dir = File(root, path)
+            if (path.startsWith("var/cache/apt")) dir.listFiles { f -> f.name.endsWith(".deb") }?.forEach { it.delete() }
+            else if (dir.exists() && readLink(dir) == null) deleteTree(dir)
+        }
+        return before - cacheSizeOf(root)
+    }
+
+    /** Where the user's Terminal starts (Linux settings). */
+    fun terminalFolder(): String = Settings.terminalFolder(app)
+
+    /** The Linux's own name and version, from its /etc/os-release. */
+    fun versionOf(env: Env): String? = runCatching {
+        resolve(env.rootfs, "etc/os-release", followLast = true).readLines()
+            .firstOrNull { it.startsWith("PRETTY_NAME=") }?.substringAfter('=')?.trim('"')
+    }.getOrNull()
 
     fun isInstalled(id: String) = Distros.byId(id)?.let { markerOf(it).exists() } == true
 
@@ -191,6 +215,19 @@ object LinuxEnv {
                 runCatching { if (awake.isHeld) awake.release() }
                 LogUploader.uploadNow()
             }
+        }
+    }
+
+    /** Deletes [d] and installs it again from the start. */
+    fun reinstall(d: Distro) {
+        TerminalSessions.closeAll(d.id)
+        stopModelShell(d.id)
+        scope.launch {
+            AppLog.i(TAG, "${d.id}: reinstalling")
+            markerOf(d).delete()
+            deleteTree(rootfsOf(d))
+            set(d, State.NotInstalled)
+            install(d)
         }
     }
 
@@ -476,32 +513,12 @@ object LinuxEnv {
         }.onFailure { AppLog.w(TAG, "Could not name the app's groups in ${env.key}: ${it.message}") }
     }
 
-    private val nodeFixed = java.util.Collections.synchronizedSet(mutableSetOf<String>())
-
-    /**
-     * On musl (Alpine), Node's lookups ask for "addresses this machine can use" (ADDRCONFIG),
-     * which musl tests with sockets proot on Android refuses: every npm download then fails with
-     * "getaddrinfo ECONNREFUSED". A small preload drops that flag; the login shell loads it for Node.
-     */
-    private fun fixNodeDns(env: Env) {
-        if (!nodeFixed.add(env.key)) return
-        runCatching {
-            File(env.rootfs, "root/.owly").apply { mkdirs() }.resolve("dns.js").writeText(NODE_DNS_FIX)
-            File(env.rootfs, "etc/profile.d").apply { mkdirs() }.resolve("owly-node.sh").writeText(
-                "[ -f /root/.owly/dns.js ] && case \"\${NODE_OPTIONS:-}\" in *owly*) ;; *) export NODE_OPTIONS=\"--require=/root/.owly/dns.js \${NODE_OPTIONS:-}\";; esac\n"
-            )
-        }.onFailure { AppLog.w(TAG, "Could not add the Node lookup fix in ${env.key}: ${it.message}") }
-    }
-
-    private const val NODE_DNS_FIX = "const dns=require(\"dns\");const A=dns.ADDRCONFIG;const fix=o=>{o=typeof o===\"number\"?{family:o}:Object.assign({},o);o.hints=(o.hints||0)&~A;return o;};\nconst l=dns.lookup;dns.lookup=function(h,o,cb){if(typeof o===\"function\"){cb=o;o={};}return l.call(dns,h,fix(o),cb);};\nconst p=dns.promises,pl=p.lookup;p.lookup=function(h,o){return pl.call(p,h,fix(o));};\n"
-
-    /** proot's arguments to run [command] (argv) inside [env], as root, in /root. */
-    fun prootArgs(env: Env, command: List<String>, term: String = "xterm-256color"): List<String> {
+    /** proot's arguments to run [command] (argv) inside [env], as root, in [cwd]. */
+    fun prootArgs(env: Env, command: List<String>, term: String = "xterm-256color", cwd: String = "/root"): List<String> {
         val rootfs = env.rootfs.path
         // Only the devices programs need: not the whole /dev, which holds the phone's own
         // (binder, sockets of Android's services).
         knowGroups(env)
-        fixNodeDns(env)
         // A device the app cannot open (on some phones /dev/full) is left out: proot would warn.
         val devices = listOf("/dev/null", "/dev/zero", "/dev/full", "/dev/random", "/dev/urandom", "/dev/tty", "/dev/ptmx", "/dev/pts")
             .filter { File(it).canRead() }
@@ -525,7 +542,7 @@ object LinuxEnv {
             add("-0")
             add("-r"); add(rootfs)
             binds.forEach { add("-b"); add(it) }
-            add("-w"); add("/root")
+            add("-w"); add(cwd)
             add("/usr/bin/env"); add("-i")
             add("HOME=/root")
             add("USER=root")

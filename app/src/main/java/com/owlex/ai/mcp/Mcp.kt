@@ -136,6 +136,46 @@ object Mcp {
         }
     }
 
+    /** One line of what [command] prints in [env], or null when it fails. */
+    suspend fun output(env: LinuxEnv.Env, command: String, seconds: Long = 30): String? {
+        val tail = ArrayDeque<String>()
+        if (!shell(env, command, seconds, tail = tail)) return null
+        return synchronized(tail) { tail.lastOrNull() }
+    }
+
+    /** The version of [runtime] in [env], or null when it is not there. */
+    suspend fun versionOf(env: LinuxEnv.Env, runtime: McpCatalog.Runtime): String? =
+        if (!shell(env, McpCatalog.checkOf(runtime), 30)) null else output(env, McpCatalog.versionOf(runtime))?.removePrefix("Python ")?.removePrefix("uv ")?.substringBefore(" (")
+
+    suspend fun chromiumVersion(env: LinuxEnv.Env): String? =
+        if (!shell(env, McpCatalog.CHROMIUM_CHECK, 30)) null else output(env, McpCatalog.CHROMIUM_VERSION)
+
+    /** Installs [runtime] again from the start in [env]. True when it works afterwards. */
+    suspend fun reinstall(env: LinuxEnv.Env, runtime: McpCatalog.Runtime, onLine: (String) -> Unit = {}): Boolean {
+        AppLog.i(TAG, "Reinstalling ${runtime.label} in ${env.key}")
+        shell(env, McpCatalog.removeOf(runtime), 60)
+        val tail = ArrayDeque<String>()
+        shell(env, McpCatalog.setupOf(runtime), 900, tail = tail, onLine = onLine)
+        val ok = shell(env, McpCatalog.checkOf(runtime), 30)
+        AppLog.log(if (ok) "I" else "W", TAG, "${runtime.label} ${if (ok) "reinstalled" else "could not be reinstalled"} in ${env.key}" +
+            if (ok) "" else ": " + synchronized(tail) { tail.joinToString(" | ") }.take(600))
+        return ok
+    }
+
+    suspend fun installChromium(env: LinuxEnv.Env, onLine: (String) -> Unit = {}): Boolean {
+        AppLog.i(TAG, "Installing Chromium in ${env.key}")
+        val tail = ArrayDeque<String>()
+        shell(env, McpCatalog.CHROMIUM_SETUP, 1800, tail = tail, onLine = onLine)
+        val ok = shell(env, McpCatalog.CHROMIUM_CHECK, 30)
+        AppLog.log(if (ok) "I" else "W", TAG, "Chromium ${if (ok) "installed" else "could not be installed"} in ${env.key}" +
+            if (ok) "" else ": " + synchronized(tail) { tail.joinToString(" | ") }.take(600))
+        return ok
+    }
+
+    /** Runs [command] in [env] for the user (Linux settings), its lines to [onLine]. True when it ends with 0. */
+    suspend fun runFor(env: LinuxEnv.Env, command: String, seconds: Long, onLine: (String) -> Unit): Boolean =
+        shell(env, command, seconds, onLine = onLine)
+
     /** Some connector could not connect: the drawer shows a warning. */
     val anyFailed: kotlinx.coroutines.flow.Flow<Boolean> = _status.map { all ->
         all.any { (k, v) -> v is Status.Failed && k.substringBefore('@') !in _broken.value && _servers.value.any { it.id == k.substringBefore('@') && it.enabledIn.isNotEmpty() } }
@@ -298,6 +338,14 @@ object Mcp {
                 }
             }
         }
+        // Playwright needs its browser: Chromium, installed once in this Linux.
+        if (server.id == "playwright" && !shell(env, McpCatalog.CHROMIUM_CHECK, 30)) {
+            say("Installing Chromium in ${env.distro.name}…")
+            AppLog.i(TAG, "Installing Chromium in ${env.key} for ${server.name}")
+            consoleLine(server.id, "# Installing Chromium (about 150 MB)")
+            shell(env, McpCatalog.CHROMIUM_SETUP, 1800, log = server.id)
+            if (!shell(env, McpCatalog.CHROMIUM_CHECK, 30)) throw McpError("Could not install Chromium in ${env.distro.name}")
+        }
         say("Starting ${server.name}…")
         // A catalog connector starts with the catalog's current command: one fixed in an update
         // works without adding it again.
@@ -324,7 +372,7 @@ object Mcp {
     }
 
     /** Runs [command] in [env] apart from the model's shell; true when it ends with 0. */
-    private suspend fun shell(env: LinuxEnv.Env, command: String, seconds: Long, log: String? = null, tail: ArrayDeque<String>? = null): Boolean = withContext(Dispatchers.IO) {
+    private suspend fun shell(env: LinuxEnv.Env, command: String, seconds: Long, log: String? = null, tail: ArrayDeque<String>? = null, onLine: ((String) -> Unit)? = null): Boolean = withContext(Dispatchers.IO) {
         runCatching {
             val p = ProcessBuilder(LinuxEnv.prootArgs(env, listOf(LinuxEnv.shellOf(env), "-lc", command), term = "dumb"))
                 .redirectErrorStream(true)
@@ -332,6 +380,7 @@ object Mcp {
                 .start()
             Thread { runCatching { p.inputStream.bufferedReader().forEachLine { line ->
                 if (log != null) consoleLine(log, line)
+                onLine?.invoke(line)
                 if (tail != null && line.isNotBlank() && !line.contains('#')) synchronized(tail) { tail.addLast(line.trim()); if (tail.size > 6) tail.removeFirst() }
             } } }.start()
             if (!p.waitFor(seconds, TimeUnit.SECONDS)) { p.destroy(); false } else p.exitValue() == 0

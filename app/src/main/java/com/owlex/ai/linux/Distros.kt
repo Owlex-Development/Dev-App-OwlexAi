@@ -17,44 +17,14 @@ data class Distro(
     val installHint: String
 )
 
+/** Only Ubuntu: one Linux, kept working well, instead of seven that each broke differently. */
 object Distros {
-    val all = listOf(
-        Distro(
-            "alpine", "Alpine Linux",
-            "Tiny and fast. Uses apk and musl. The best start on a phone.",
-            "library/alpine", "latest", 4, "apk add python3"
-        ),
-        Distro(
-            "ubuntu", "Ubuntu 24.04 LTS",
-            "The most popular Linux. Huge number of guides and packages, with apt.",
-            "library/ubuntu", "24.04", 29, "apt update && apt install python3"
-        ),
-        Distro(
-            "debian", "Debian",
-            "Stable and well tested; the base of Ubuntu. Uses apt.",
-            "library/debian", "stable-slim", 29, "apt update && apt install python3"
-        ),
-        Distro(
-            "fedora", "Fedora",
-            "Up-to-date packages from the Red Hat world. Uses dnf.",
-            "library/fedora", "latest", 60, "dnf install python3"
-        ),
-        Distro(
-            "kali", "Kali Linux",
-            "Debian-based, made for security testing. Tools install with apt.",
-            "kalilinux/kali-rolling", "latest", 55, "apt update && apt install nmap"
-        ),
-        Distro(
-            "opensuse", "openSUSE Tumbleweed",
-            "Rolling release with the newest software. Uses zypper.",
-            "opensuse/tumbleweed", "latest", 45, "zypper install python3"
-        ),
-        Distro(
-            "rocky", "Rocky Linux",
-            "Enterprise Linux, compatible with Red Hat Enterprise Linux. Uses dnf.",
-            "library/rockylinux", "9-minimal", 40, "microdnf install python3"
-        )
+    val ubuntu = Distro(
+        "ubuntu", "Ubuntu 24.04 LTS",
+        "The most popular Linux, with apt. Node.js, Python and uv come with it for connectors.",
+        "library/ubuntu", "24.04", 29, "apt install python3-flask"
     )
+    val all = listOf(ubuntu)
 
     fun byId(id: String?): Distro? = all.firstOrNull { it.id == id }
 }

@@ -70,6 +70,8 @@ fun DrawerContent(
 ) {
     val chats by Chats.list.collectAsState()
     val projects by Projects.list.collectAsState()
+    val projectSizes by Projects.sizes.collectAsState()
+    androidx.compose.runtime.LaunchedEffect(projects.size) { Projects.refreshSizes() }
     var searching by remember { mutableStateOf(false) }
     var query by remember { mutableStateOf("") }
 
@@ -149,7 +151,13 @@ fun DrawerContent(
                         Icon(Iconsax.Folder, null, Modifier.size(16.dp), tint = OwlexColors.TextTertiary)
                         Spacer(Modifier.width(OwlexSpace.xs))
                     }
-                    Text(r.title, style = OwlexType.Bar, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(r.title, Modifier.weight(1f, fill = false), style = OwlexType.Bar, color = OwlexColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    // How much the project takes on the phone.
+                    if (r.isProject) projectSizes[r.key.substring(2)]?.takeIf { it > 0 }?.let { size ->
+                        Spacer(Modifier.weight(1f))
+                        Spacer(Modifier.width(OwlexSpace.xs))
+                        Text(com.owlex.ai.files.FileKinds.sizeText(size), style = OwlexType.Hint, color = OwlexColors.TextTertiary, maxLines = 1)
+                    }
                 }
             }
         }

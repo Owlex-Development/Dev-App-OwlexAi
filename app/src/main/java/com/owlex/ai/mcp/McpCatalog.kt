@@ -99,7 +99,7 @@ object McpCatalog {
             "npx -y @sentry/mcp-server@latest", pop = 70,
             fields = listOf(Field("token", "User auth token", "sntryu_…", env = "SENTRY_ACCESS_TOKEN", getAt = "https://sentry.io/settings/account/api/auth-tokens/"))),
         node("playwright", "Playwright", "", Category.Development, "Opens web pages in a real browser: click, type, read and test sites",
-            "npx -y @playwright/mcp@latest --headless --isolated --browser chromium", pop = 85, trending = true),
+            "npx -y @playwright/mcp@0.0.87 --headless --isolated --browser chromium", pop = 85, trending = true),
         node("desktop-commander", "Desktop Commander", "Linux", Category.Development, "Terminal, processes and file edits in your Linux",
             "npx -y @wonderwhy-er/desktop-commander@latest", pop = 55),
         uv("semgrep", "Semgrep", "", Category.Development, "Scans code for bugs and security problems",
@@ -419,15 +419,14 @@ object McpCatalog {
     /** Installs [runtime] in a Linux if it is missing (any of the app's distros). */
     fun setupOf(runtime: Runtime): String = when (runtime) {
         // Node.js 20 or newer: the official build from nodejs.org (one download of about 30 MB);
-        // the distro's own packages only on Alpine (musl) or when the download fails. apt's
-        // nodejs and npm are hundreds of packages, which took most of an hour in proot.
+        // apt's own only when the download fails: its nodejs and npm are hundreds of packages,
+        // which took most of an hour in proot.
         Runtime.Node -> "${checkOf(runtime)} || { " +
-            "if command -v apk >/dev/null 2>&1; then apk add --no-cache nodejs npm; else " +
             "command -v curl >/dev/null 2>&1 || { " + INSTALL.replace("PKGS", "curl ca-certificates") + " ; } ; " +
             "a=\$(uname -m); case \$a in aarch64|arm64) a=arm64;; x86_64|amd64) a=x64;; armv7l|armv8l) a=armv7l;; esac; " +
             "f=\$(curl -fsSL https://nodejs.org/dist/latest-v22.x/SHASUMS256.txt | grep -o \"node-v[0-9.]*-linux-\$a.tar.gz\" | head -n 1); " +
             "echo \"Downloading \$f\"; curl -fSL --progress-bar https://nodejs.org/dist/latest-v22.x/\$f | tar -xz -C /usr/local --strip-components=1 ; " +
-            "hash -r; fi ; } ; ${checkOf(runtime)} || { " + INSTALL.replace("PKGS", "nodejs npm") + " ; } ; node -v"
+            "hash -r; } ; ${checkOf(runtime)} || { " + INSTALL.replace("PKGS", "nodejs npm") + " ; } ; node -v"
         // Many images (Ubuntu, Debian slim) have no python3 at all: uv's own Python 3.12 becomes
         // python3, python, pip3 and pip, and pip may install into it.
         Runtime.Python -> "export PATH=/root/.local/bin:\$PATH; command -v python3 >/dev/null 2>&1 || { " +
@@ -437,8 +436,8 @@ object McpCatalog {
         Runtime.Uv -> "export PATH=/root/.local/bin:\$PATH; command -v uvx >/dev/null 2>&1 || { " +
             "command -v curl >/dev/null 2>&1 || { " + INSTALL.replace("PKGS", "curl ca-certificates") + " ; }; " +
             "curl -LsSf https://astral.sh/uv/install.sh | sh ; }; " +
-            // The installer needs awk, which openSUSE and other small images do not have: then
-            // uv's own static build straight from its GitHub releases.
+            // When astral.sh cannot be reached or its installer fails: uv's own static build
+            // straight from its GitHub releases.
             "command -v uvx >/dev/null 2>&1 || { a=\$(uname -m); case \$a in aarch64|arm64) t=uv-aarch64-unknown-linux-musl;; " +
             "x86_64|amd64) t=uv-x86_64-unknown-linux-musl;; *) t=uv-armv7-unknown-linux-musleabihf;; esac; mkdir -p /root/.local/bin && " +
             "curl -fSL --progress-bar https://github.com/astral-sh/uv/releases/latest/download/\$t.tar.gz | tar -xz -C /root/.local/bin --strip-components=1 ; }"
@@ -451,10 +450,25 @@ object McpCatalog {
         Runtime.Python -> "command -v python3 >/dev/null 2>&1"
     }
 
-    private const val INSTALL =
-        "if command -v apt-get >/dev/null 2>&1; then export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y PKGS; " +
-            "elif command -v apk >/dev/null 2>&1; then apk add --no-cache PKGS; " +
-            "elif command -v dnf >/dev/null 2>&1; then dnf install -y PKGS; " +
-            "elif command -v pacman >/dev/null 2>&1; then pacman -Sy --noconfirm PKGS; " +
-            "elif command -v zypper >/dev/null 2>&1; then zypper -n install PKGS; fi"
+    private const val INSTALL = "export DEBIAN_FRONTEND=noninteractive; apt-get update && apt-get install -y PKGS"
+
+    /** The version of [runtime] in a Linux, one line ("v22.12.0", "Python 3.12.8"). */
+    fun versionOf(runtime: Runtime): String = when (runtime) {
+        Runtime.Node -> "node -v"
+        Runtime.Uv -> "export PATH=/root/.local/bin:\$PATH; uv --version"
+        Runtime.Python -> "python3 --version"
+    }
+
+    /** Takes [runtime] away, so its setup installs it whole again. */
+    fun removeOf(runtime: Runtime): String = when (runtime) {
+        Runtime.Node -> "rm -rf /usr/local/bin/node /usr/local/bin/npm /usr/local/bin/npx /usr/local/bin/corepack /usr/local/lib/node_modules/npm /usr/local/lib/node_modules/corepack"
+        Runtime.Uv -> "rm -f /root/.local/bin/uv /root/.local/bin/uvx"
+        Runtime.Python -> "rm -f /usr/local/bin/python3 /usr/local/bin/python /usr/local/bin/pip3 /usr/local/bin/pip"
+    }
+
+    /** Playwright's Chromium, the version Playwright's connector uses, with what it needs from apt. */
+    const val PLAYWRIGHT = "1.66.0-alpha-2026-12-10"
+    const val CHROMIUM_SETUP = "npx -y playwright@$PLAYWRIGHT install --with-deps chromium"
+    const val CHROMIUM_CHECK = "ls -d /root/.cache/ms-playwright/chromium-* >/dev/null 2>&1"
+    const val CHROMIUM_VERSION = "ls -d /root/.cache/ms-playwright/chromium-* 2>/dev/null | head -n 1 | sed 's/.*chromium-/build /'"
 }

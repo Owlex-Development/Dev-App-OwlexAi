@@ -1059,7 +1059,7 @@ internal fun linuxPrompt(env: LinuxEnv.Env): String {
         "in the background with their output in a file, e.g. `nohup python3 app.py > app.log 2>&1 &`, " +
         "then check them with curl before saying they work (the app also tells you if the program exited). Never use interactive programs (nano, vi, " +
         "less, top, tail -f, python without a script): they hang. Install Python packages with the " +
-        "package manager (e.g. apk add py3-flask) or inside a venv. If a command fails, read the error and " +
+        "package manager (e.g. apt-get install -y python3-flask) or inside a venv. If a command fails, read the error and " +
         "change the approach instead of repeating it. If apt says it cannot get the lock or dpkg was interrupted, run " +
         "`rm -f /var/lib/dpkg/lock* /var/lib/apt/lists/lock /var/cache/apt/archives/lock; dpkg --configure -a` and try again. " +
         "Web servers: listen on 0.0.0.0, port ${LinuxEnv.portOf(env)} (also in the variable PORT) unless the user asks for another; " +
